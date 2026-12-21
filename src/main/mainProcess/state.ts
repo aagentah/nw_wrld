@@ -29,10 +29,6 @@ export const state: {
   sandboxTokenToProjectDir: Map<string, SandboxTokenEntry>;
   sandboxOwnerWebContentsIdToTokens: Map<number, Set<string>>;
   sandboxOwnerCleanupHooked: Set<number>;
-  sandboxView: unknown | null;
-  sandboxViewWebContentsId: number | null;
-  activeSandboxToken: string | null;
-  sandboxEnsureInFlight: Promise<unknown> | null;
   projectorDefaultBounds: unknown | null;
   pendingSandboxRequests: Map<string, PendingSandboxRequestEntry>;
   didRunShutdownCleanup: boolean;
@@ -50,10 +46,6 @@ export const state: {
   sandboxTokenToProjectDir: new Map(),
   sandboxOwnerWebContentsIdToTokens: new Map(),
   sandboxOwnerCleanupHooked: new Set(),
-  sandboxView: null,
-  sandboxViewWebContentsId: null,
-  activeSandboxToken: null,
-  sandboxEnsureInFlight: null,
   projectorDefaultBounds: null,
   pendingSandboxRequests: new Map(),
   didRunShutdownCleanup: false,

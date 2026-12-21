@@ -67,7 +67,7 @@ const loadModule = (filePath, overrides = {}, extras = {}) => {
   return module.exports;
 };
 
-const createTrackLifecycleHarness = () => {
+const createTrackLifecycleHarness = (host = class {}) => {
   const projectorMessages = [];
   const documentStub = {
     querySelector(selector) {
@@ -78,7 +78,7 @@ const createTrackLifecycleHarness = () => {
     },
   };
 
-  const { handleTrackSelection } = loadModule(
+  const lifecycle = loadModule(
     trackLifecyclePath,
     {
       lodash: {
@@ -104,7 +104,7 @@ const createTrackLifecycleHarness = () => {
         default: { debugEnabled: false, log: () => {}, error: () => {} },
       },
       "../sandbox/TrackSandboxHost": {
-        TrackSandboxHost: class TrackSandboxHost {},
+        TrackSandboxHost: host,
       },
       "../bridge": {
         getMessaging: () => ({
@@ -115,7 +115,7 @@ const createTrackLifecycleHarness = () => {
     { document: documentStub }
   );
 
-  return { handleTrackSelection, projectorMessages };
+  return { ...lifecycle, projectorMessages };
 };
 
 const createPreviewControllerHarness = () => {
@@ -280,10 +280,6 @@ const createWindowsHarness = () => {
     sandboxTokenToProjectDir: new Map(),
     sandboxOwnerWebContentsIdToTokens: new Map(),
     sandboxOwnerCleanupHooked: new Set(),
-    sandboxView: null,
-    sandboxViewWebContentsId: null,
-    activeSandboxToken: null,
-    sandboxEnsureInFlight: null,
     projectorDefaultBounds: null,
     pendingSandboxRequests: new Map(),
     didRunShutdownCleanup: false,
@@ -335,6 +331,7 @@ const createWindowsHarness = () => {
       startWorkspaceWatcher: () => {},
     },
     "./sandbox": {
+      discardStandby: () => {},
       destroySandboxView: () => {},
       updateSandboxViewBounds: () => {},
     },
@@ -361,6 +358,8 @@ test("handleTrackSelection drains pending track after empty-track early exit", a
       { name: "Track A", modules: [] },
       { name: "Track B", modules: [] },
     ],
+    reconcilePreparation() {},
+    clearPreparation() {},
     lastRequestedTrackName: null,
     isLoadingTrack: false,
     pendingTrackName: "Track B",
@@ -394,6 +393,8 @@ test("handleTrackSelection drains pending track after not-found early exit", asy
   const { handleTrackSelection, projectorMessages } = createTrackLifecycleHarness();
   const ctx = {
     userData: [{ name: "Track B", modules: [] }],
+    reconcilePreparation() {},
+    clearPreparation() {},
     lastRequestedTrackName: null,
     isLoadingTrack: false,
     pendingTrackName: "Track B",
@@ -538,4 +539,138 @@ test("createWindow denies new windows and blocks external navigation on both win
     ["https://example.com/page", "https://example.com/page"],
     "denied http(s) window.open should be forwarded to shell.openExternal once per window"
   );
+});
+
+const preloadHarness = (preloadNextTrack = true) => {
+  const hosts = [];
+  const statuses = [];
+  class Host {
+    constructor(container, standby) {
+      this.standby = standby;
+      hosts.push(this);
+    }
+    async ensureSandbox() {
+      this.token = String(hosts.indexOf(this));
+      return { ok: true, token: this.token };
+    }
+    async initTrack({ track }) {
+      this.name = track.name;
+      return { ok: true };
+    }
+    promote() {
+      return !this.disposed;
+    }
+    destroy() {
+      this.disposed = true;
+    }
+  }
+  const lifecycle = createTrackLifecycleHarness(Host);
+  return {
+    ...lifecycle,
+    hosts,
+    statuses,
+    activeModules: {},
+    workspacePath: "/project",
+    config: { preloadNextTrack },
+    userData: ["A", "B", "C"].map((name, id) => ({
+      id,
+      name,
+      modules: [
+        { id: name, type: name },
+        { id: "off", type: "Disabled", disabled: true },
+      ],
+    })),
+    loadWorkspaceModuleSource: async (text) => ({ text }),
+    getAssetsBaseUrlForSandboxToken: (token) => "nw-assets://app/" + token + "/",
+    setRenderStatus: (status) => statuses.push(status),
+    buildChannelHandlerMap: (track) => ({ name: track.name }),
+  };
+};
+
+test("preloading hands off the initialised host and routes the first cue synchronously", async () => {
+  const ctx = preloadHarness();
+  await ctx.handleTrackSelection("A");
+  await ctx.standby.done;
+  const next = ctx.standby.host;
+  assert.equal(ctx.standby.ready, true);
+  assert.equal(next.name, "B");
+  assert.equal(ctx.activeTrack.name, "A");
+  assert.equal(ctx.trackSandboxHost, ctx.hosts[0]);
+  assert.deepEqual(ctx.statuses, ["loading", "ready"]);
+  ctx.handleTrackSelection("B");
+  assert.equal(ctx.trackSandboxHost, next);
+  assert.equal(ctx.activeChannelHandlers.name, "B");
+  assert.equal(ctx.isLoadingTrack, false);
+  assert.deepEqual(Object.keys(ctx.activeModules), ["B"]);
+  assert.deepEqual(Object.keys(ctx.trackModuleSources), ["B"]);
+  assert.equal(ctx.hosts[0].disposed, true);
+  assert.equal(ctx.statuses.filter((s) => s === "loading").length, 1);
+  await ctx.standby.done;
+  await ctx.handleTrackSelection("C");
+  assert.equal(ctx.standby, null);
+});
+
+test("explicit requests replace automatic standby and survive duplicate selection", async () => {
+  const ctx = preloadHarness();
+  await ctx.handleTrackSelection("A");
+  const first = ctx.standby;
+  await ctx.prepareTrack(2);
+  await first.done;
+  assert.equal(first.host.disposed, true);
+  const manual = ctx.standby;
+  await ctx.handleTrackSelection("A");
+  await ctx.prepareTrack(2);
+  await ctx.prepareTrack(0);
+  await ctx.prepareTrack("missing");
+  assert.equal(ctx.standby, manual);
+  assert.equal(manual.host.name, "C");
+  assert.equal(ctx.activeTrack.name, "A");
+  ctx.config.preloadNextTrack = false;
+  ctx.reconcilePreparation();
+  assert.equal(ctx.standby, manual);
+  ctx.userData[2] = { ...ctx.userData[2], modules: [{ id: "C", type: "Changed" }] };
+  ctx.reconcilePreparation();
+  assert.equal(manual.host.disposed, true);
+  assert.equal(ctx.standby, null);
+});
+
+test("manual works with automation off, failed or late preparation falls back safely", async () => {
+  const ctx = preloadHarness(false);
+  await ctx.handleTrackSelection("A");
+  assert.ok(!ctx.standby);
+  await ctx.prepareTrack(1);
+  assert.equal(ctx.standby.host.name, "B");
+  ctx.standby.host.disposed = true;
+  await ctx.handleTrackSelection("B");
+  assert.equal(ctx.trackSandboxHost.name, "B");
+  assert.equal(ctx.statuses.filter((s) => s === "loading").length, 2);
+  const loadSource = ctx.loadWorkspaceModuleSource;
+  ctx.loadWorkspaceModuleSource = async () => {
+    throw new Error("missing");
+  };
+  await ctx.prepareTrack(0);
+  assert.equal(ctx.standby, null);
+  assert.equal(ctx.trackSandboxHost.name, "B");
+  ctx.loadWorkspaceModuleSource = loadSource;
+  const pending = ctx.prepareTrack(2);
+  await ctx.handleTrackSelection("C");
+  await pending;
+  assert.equal(ctx.standby, null);
+  assert.equal(ctx.trackSandboxHost.name, "C");
+});
+
+test("standby follows set order and switching off discards an automatic load", async () => {
+  const ctx = preloadHarness();
+  await ctx.handleTrackSelection("A");
+  const first = ctx.standby;
+  ctx.userData.reverse();
+  ctx.reconcilePreparation();
+  assert.equal(first.host.disposed, true);
+  assert.equal(ctx.standby, null);
+  ctx.userData.reverse();
+  ctx.reconcilePreparation();
+  await ctx.standby.done;
+  ctx.config.preloadNextTrack = false;
+  ctx.reconcilePreparation();
+  assert.equal(ctx.standby, null);
 });

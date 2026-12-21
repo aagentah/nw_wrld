@@ -34,7 +34,15 @@ test("OSC validation rejects invalid addresses with stable errors", () => {
   });
   assert.deepEqual(validateOSCAddress("/x/y"), {
     valid: false,
-    error: "OSC address must start with '/track/' or '/ch/' (or '/channel/')",
-    suggestion: "Use '/track/name' for track selection or '/ch/name' for channel triggers",
+    error: "OSC address must start with '/track/', '/prepare/', '/ch/' or '/channel/'",
+    suggestion: "Use '/prepare/name' to prepare, '/track/name' to select or '/ch/name' to trigger",
   });
+});
+
+test("preparation uses a distinct OSC action and requires a target", () => {
+  assert.deepEqual(validateOSCAddress("/prepare/sa04"), {
+    valid: true, type: "prepare", address: "/prepare/sa04",
+  });
+  assert.equal(isValidOSCTrackAddress("/prepare/sa04"), false);
+  assert.equal(validateOSCAddress("/prepare/").valid, false);
 });

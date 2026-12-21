@@ -11,7 +11,14 @@ import {
 import { Modal } from "../shared/Modal";
 import { ModalHeader } from "../components/ModalHeader";
 import { Button } from "../components/Button";
-import { Select, NumberInput, RadioButton, ColorInput, TextInput } from "../components/FormInputs";
+import {
+  Select,
+  NumberInput,
+  RadioButton,
+  ColorInput,
+  TextInput,
+  Checkbox,
+} from "../components/FormInputs";
 import { HelpIcon } from "../components/HelpIcon";
 import { SignalThresholdMeter } from "../components/SignalThresholdMeter";
 import { HELP_TEXT } from "../../shared/helpText";
@@ -306,6 +313,7 @@ type InputConfig = {
 };
 
 type Config = {
+  preloadNextTrack?: boolean;
   sequencerMode?: boolean;
   sequencerBpm?: number;
   userColors?: string[];
@@ -859,6 +867,27 @@ export const SettingsModal = ({
             <Button onClick={onOpenMappings} className="w-full">
               CONFIGURE MAPPINGS
             </Button>
+          </div>
+        </div>
+
+        <div className="pl-6 font-mono text-[11px]">
+          <h3 id="preload-heading" className="mb-1 opacity-50">
+            Preload next track
+          </h3>
+          <div className="pl-6">
+            <label className="inline-flex cursor-pointer items-center gap-2 py-1">
+              <Checkbox
+                aria-labelledby="preload-heading"
+                aria-describedby="preload-description"
+                checked={config.preloadNextTrack !== false}
+                onChange={(e) => updateConfig({ preloadNextTrack: e.target.checked })}
+                className="focus-visible:ring-1 focus-visible:ring-neutral-400"
+              />
+              <span aria-hidden="true">{config.preloadNextTrack === false ? "OFF" : "ON"}</span>
+            </label>
+            <p id="preload-description" className="mt-1 text-neutral-400">
+              Automatically prepare the next track in the current set during playback.
+            </p>
           </div>
         </div>
 

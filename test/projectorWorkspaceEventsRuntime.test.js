@@ -22,6 +22,7 @@ test("workspaceEvents: modulesChanged reloads active track or lastRequestedTrack
     const calls = [];
     const cache = new Map([["Example", 123]]);
     const ctx = {
+      clearPreparation: () => calls.push("clearPreparation"),
       workspaceModuleSourceCache: cache,
       assetsBaseUrl: "not-null",
       trackSandboxHost: { destroy: () => calls.push("destroySandbox") },
@@ -42,7 +43,7 @@ test("workspaceEvents: modulesChanged reloads active track or lastRequestedTrack
     assert.equal(ctx.assetsBaseUrl, null);
     assert.equal(ctx.trackSandboxHost, null);
     assert.equal(ctx.trackModuleSources, null);
-    assert.deepEqual(calls, ["destroySandbox", "deactivate", ["select", "Track A"]]);
+    assert.deepEqual(calls, ["clearPreparation", "destroySandbox", "deactivate", ["select", "Track A"]]);
 
     calls.length = 0;
     ctx.workspaceModuleSourceCache.set("Again", 1);
@@ -57,7 +58,7 @@ test("workspaceEvents: modulesChanged reloads active track or lastRequestedTrack
     assert.equal(ctx.assetsBaseUrl, null);
     assert.equal(ctx.trackSandboxHost, null);
     assert.equal(ctx.trackModuleSources, null);
-    assert.deepEqual(calls, ["destroySandbox", "deactivate", ["select", "Track B"]]);
+    assert.deepEqual(calls, ["clearPreparation", "destroySandbox", "deactivate", ["select", "Track B"]]);
   } finally {
     globalThis.nwWrldBridge = prevBridge;
   }
@@ -76,11 +77,13 @@ test("workspaceEvents: modulesChanged defers reload while isLoadingTrack", () =>
       },
     };
 
+    let clearCalls = 0;
     let deactivateCalls = 0;
     let selectCalls = 0;
     const sandboxHost = { destroy: () => {} };
     const trackSources = { some: "sources" };
     const ctx = {
+      clearPreparation: () => { clearCalls += 1; },
       workspaceModuleSourceCache: new Map([["Example", 123]]),
       assetsBaseUrl: "not-null",
       trackSandboxHost: sandboxHost,
@@ -106,6 +109,7 @@ test("workspaceEvents: modulesChanged defers reload while isLoadingTrack", () =>
     assert.equal(ctx.trackSandboxHost, sandboxHost);
     assert.equal(ctx.trackModuleSources, trackSources);
     assert.equal(ctx.pendingWorkspaceReload, true);
+    assert.equal(clearCalls, 1);
     assert.equal(deactivateCalls, 0);
     assert.equal(selectCalls, 0);
   } finally {

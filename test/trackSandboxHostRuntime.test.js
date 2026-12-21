@@ -147,3 +147,32 @@ test("TrackSandboxHost: destroyed host does not re-ensure or retry", async () =>
     }
   );
 });
+
+test("standby never retries against the live sandbox and promotion changes ownership", async () => {
+  const calls = [];
+  await withBridge(
+    {
+      ensure: async (standby) => {
+        calls.push(["ensure", standby]);
+        return { ok: true, token: "next" };
+      },
+      request: async () => ({ ok: false, error: "INVALID_TOKEN" }),
+      promote: (token) => {
+        calls.push(["promote", token]);
+        return true;
+      },
+      destroy: async (token, standby) => calls.push(["destroy", token, standby]),
+    },
+    async () => {
+      const host = new TrackSandboxHost(null, true);
+      await host.request("initTrack", {});
+      assert.deepEqual(calls, [["ensure", true]]);
+      assert.equal(host.promote(), true);
+      await host.destroy();
+      assert.deepEqual(calls.slice(1), [
+        ["promote", "next"],
+        ["destroy", "next", false],
+      ]);
+    }
+  );
+});

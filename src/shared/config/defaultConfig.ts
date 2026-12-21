@@ -120,6 +120,7 @@ export const DEFAULT_USER_DATA = {
     input: DEFAULT_INPUT_CONFIG,
     trackMappings: DEFAULT_GLOBAL_MAPPINGS.trackMappings,
     channelMappings: DEFAULT_GLOBAL_MAPPINGS.channelMappings,
+    preloadNextTrack: true,
     sequencerMode: true,
     sequencerBpm: 120,
   },

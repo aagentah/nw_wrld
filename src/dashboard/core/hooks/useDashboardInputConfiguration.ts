@@ -25,6 +25,7 @@ export const useDashboardInputConfiguration = ({
       "deviceId",
       "deviceName",
       "trackSelectionChannel",
+      "trackPrepareChannel",
       "methodTriggerChannel",
       "velocitySensitive",
       "port",

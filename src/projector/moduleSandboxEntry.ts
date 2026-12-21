@@ -280,6 +280,37 @@ const destroyInstance = (instanceId) => {
   } catch {}
 };
 
+let waiting = new URLSearchParams(location.hash.slice(1)).get("standby") === "1";
+let resumeFrames: (() => void) | null = null;
+
+// Constructors can await animation frames. Only hold new requests once loading
+// finishes, so the first render can paint without running a second live loop.
+function holdFrames() {
+  const request = window.requestAnimationFrame;
+  const cancel = window.cancelAnimationFrame;
+  const queued = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  window.requestAnimationFrame = (callback) => {
+    if (!waiting) return request.call(window, callback);
+    queued.set(--id, callback);
+    return id;
+  };
+  window.cancelAnimationFrame = (handle) => {
+    if (!queued.delete(handle)) cancel.call(window, handle);
+  };
+  return () => {
+    window.requestAnimationFrame = request;
+    for (const [handle, callback] of queued) {
+      request.call(window, (time) => {
+        if (queued.delete(handle)) callback(time);
+      });
+    }
+    request.call(window, () => {
+      window.cancelAnimationFrame = cancel;
+    });
+  };
+}
+
 globalThis.nwSandboxIpc?.on?.(async (data) => {
   if (!data || typeof data !== "object") return;
 
@@ -309,6 +340,14 @@ globalThis.nwSandboxIpc?.on?.(async (data) => {
   };
 
   try {
+    if (type === "activateStandby" && waiting) {
+      waiting = false;
+      resumeFrames?.();
+      resumeFrames = null;
+      startPerfReporting();
+      return;
+    }
+
     if (type === "destroyTrack") {
       destroyTrack();
       respond({ ok: true });
@@ -395,6 +434,9 @@ globalThis.nwSandboxIpc?.on?.(async (data) => {
         }
       }
 
+      if (waiting) {
+        resumeFrames = holdFrames();
+      }
       respond({ ok: true });
       return;
     }
@@ -538,8 +580,11 @@ globalThis.nwSandboxIpc?.on?.(async (data) => {
 
 postToHost({ __nwWrldSandboxReady: true, token: TOKEN });
 
-const perfToken = typeof TOKEN === "string" ? TOKEN : null;
-if (perfToken) {
+if (!waiting) startPerfReporting();
+
+function startPerfReporting() {
+  if (typeof TOKEN !== "string") return;
+  const perfToken = TOKEN;
   let lastFrameAt = performance.now();
   let reportStartedAt = lastFrameAt;
   let lastPostedAt = lastFrameAt;

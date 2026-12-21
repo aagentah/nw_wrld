@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const { migrateToSets, getActiveSetTracks, getActiveSet } = require(
+const { migrateToSets, getActiveSetTracks, getActiveSet, getTrackSlotOptions } = require(
   path.join(__dirname, "..", "dist", "runtime", "shared", "utils", "setUtils.js")
 );
 
@@ -208,3 +208,15 @@ test("projectDir returns null when neither SDK nor bridge available", () => {
   }
 });
 
+
+test("track numbers grow past 200, reuse gaps and preserve sparse imported mappings", () => {
+  const tracks = Array.from({ length: 200 }, (_, i) => ({ id: i, trackSlot: i + 1 }));
+  assert.equal(getTrackSlotOptions(tracks).availableSlots[0], 201);
+  tracks[11].trackSlot = 1000000000;
+  const { slots, availableSlots } = getTrackSlotOptions(tracks, { 800: "/track/custom" });
+  assert.equal(availableSlots[0], 12);
+  assert.deepEqual(slots.slice(-2), [800, 1000000000]);
+  assert.ok(slots.length < 210);
+  assert.ok(!availableSlots.includes(1000000000));
+  assert.ok(getTrackSlotOptions(tracks, {}, 11).availableSlots.includes(1000000000));
+});

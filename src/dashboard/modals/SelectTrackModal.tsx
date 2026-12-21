@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { FaPlus, FaEdit, FaTrash, FaClone } from "react-icons/fa";
+import { useEffect, useState } from "react";
+import { useIPCListener, useIPCSend } from "../core/hooks/useIPC";
+import { FaPlus, FaEdit, FaTrash, FaClone, FaSpinner } from "react-icons/fa";
 import { Modal } from "../shared/Modal";
 import { SortableWrapper } from "../shared/SortableWrapper";
 import { SortableList, arrayMove } from "../shared/SortableList";
@@ -8,9 +9,8 @@ import { ModalFooter } from "../components/ModalFooter";
 import { Button } from "../components/Button";
 import { RadioButton } from "../components/FormInputs";
 import { randomIdSuffix, updateActiveSet } from "../core/utils";
-import { getActiveSetTracks } from "../../shared/utils/setUtils";
+import { getActiveSetTracks, getTrackSlotOptions } from "../../shared/utils/setUtils";
 import { EditTrackModal } from "./EditTrackModal";
-import { ConfirmationModal } from "./ConfirmationModal";
 import { deleteRecordingsForTracks } from "../../shared/json/recordingUtils";
 import {
   duplicateName,
@@ -24,15 +24,19 @@ import {
 } from "../../shared/midi/midiUtils";
 import type { AudioCaptureState } from "../core/hooks/useDashboardAudioCapture";
 import type { FileAudioState } from "../core/hooks/useDashboardFileAudio";
-import { getMaxTrackSlots } from "../core/hooks/useTrackSlots";
 
 type Track = {
   id: string | number;
   name: string;
+  modules?: Array<{ disabled?: boolean }>;
 };
+
+type Preparation = { trackId: string | number; ready: boolean };
 
 type SortableTrackItemProps = {
   track: Track;
+  preparation: Preparation | null;
+  onPrepare: (id: string | number) => void;
   trackIndex: number;
   activeTrackId: string | number | null;
   inputType: string;
@@ -46,6 +50,8 @@ type SortableTrackItemProps = {
 const SortableTrackItem = ({
   track,
   trackIndex,
+  preparation,
+  onPrepare,
   activeTrackId,
   inputType,
   globalMappings,
@@ -54,10 +60,18 @@ const SortableTrackItem = ({
   onDuplicate,
   onDelete,
 }: SortableTrackItemProps) => {
+  const canPrepare = track.modules?.some((module) => !module.disabled);
+  const trackPreparation = preparation?.trackId === track.id ? preparation : null;
+  const preparing = trackPreparation?.ready === false;
+  const status =
+    activeTrackId === track.id ? "Playing" : trackPreparation?.ready ? "Prepared" : null;
   return (
     <SortableWrapper id={track.id}>
       {({ dragHandleProps, isDragging: _isDragging }) => (
-        <div className="flex items-center gap-3 py-2">
+        <div className="flex items-center gap-2 py-2">
+          <span aria-hidden="true" className="text-neutral-500 text-[11px] tabular-nums">
+            {String(trackIndex + 1).padStart(2, "0")}
+          </span>
           <span className="text-neutral-300 cursor-move text-md" {...dragHandleProps}>
             {"\u2261"}
           </span>
@@ -69,8 +83,9 @@ const SortableTrackItem = ({
           />
           <label
             htmlFor={`track-${track.id}`}
-            className={`uppercase cursor-pointer text-[11px] font-mono flex-1 ${
-              activeTrackId === track.id ? "text-neutral-300" : "text-neutral-300/30"
+            title={track.name}
+            className={`uppercase cursor-pointer text-[11px] font-mono flex-1 min-w-0 break-words ${
+              activeTrackId === track.id ? "text-neutral-300" : "text-neutral-400"
             }`}
           >
             {(() => {
@@ -100,6 +115,32 @@ const SortableTrackItem = ({
                 : `${track.name}`;
             })()}
           </label>
+          <div className="flex h-6 w-20 shrink-0 items-center justify-center whitespace-nowrap font-mono text-[11px]">
+            {status ? (
+              <span
+                role="status"
+                aria-label={`${track.name} ${status.toLowerCase()}`}
+                className={status === "Playing" ? "text-neutral-200" : "text-neutral-400"}
+              >
+                <span aria-hidden="true">{status === "Playing" ? "● " : "○ "}</span>
+                {status}
+              </span>
+            ) : (
+              <button
+                type="button"
+                aria-label={`Prepare ${track.name}`}
+                aria-busy={preparing}
+                title={
+                  canPrepare ? "Prepare without switching" : "Enable a module to prepare this track"
+                }
+                disabled={!canPrepare || preparing}
+                onClick={() => onPrepare(track.id)}
+                className={`inline-flex h-full w-16 items-center justify-center border border-neutral-700 text-neutral-300 enabled:hover:border-neutral-400 ${canPrepare ? "" : "opacity-30"}`}
+              >
+                {preparing ? <FaSpinner aria-hidden="true" className="animate-spin" /> : "Prepare"}
+              </button>
+            )}
+          </div>
           <button
             onClick={() => onEdit(trackIndex)}
             className="text-neutral-500 hover:text-neutral-300 text-[11px]"
@@ -168,8 +209,25 @@ export const SelectTrackModal = ({
   audioCaptureState,
   fileAudioState,
 }: SelectTrackModalProps) => {
+  const sendToProjector = useIPCSend();
+  const [preparation, setPreparation] = useState<Preparation | null>(null);
+  useIPCListener("from-projector", (_event, data) => {
+    if (!isOpen || !data || typeof data !== "object") return;
+    const message = data as { type?: string; props?: Partial<Preparation> };
+    if (message.type !== "track-preparation") return;
+    const id = message.props?.trackId;
+    setPreparation(
+      typeof id === "number" || typeof id === "string"
+        ? { trackId: id, ready: message.props?.ready === true }
+        : null
+    );
+  });
+  useEffect(() => {
+    setPreparation(null);
+    if (isOpen) sendToProjector("track-preparation-query");
+  }, [isOpen, activeSetId, sendToProjector]);
+
   const [editingTrackIndex, setEditingTrackIndex] = useState<number | null>(null);
-  const [alertMessage, setAlertMessage] = useState<string | null>(null);
 
   const tracks = getActiveSetTracks(userData, activeSetId);
   const inputType = userData?.config?.input?.type || "midi";
@@ -184,18 +242,7 @@ export const SelectTrackModal = ({
     const track = tracks[trackIndex];
     if (!track) return;
 
-    const maxSlots = getMaxTrackSlots(String(inputType));
-    const usedSlots = new Set(
-      (tracks as Array<{ trackSlot?: unknown }>).map((t) => t.trackSlot).filter(Boolean)
-    );
-    const freeSlot = Array.from({ length: maxSlots }, (_, i) => i + 1).find(
-      (slot) => !usedSlots.has(slot)
-    );
-    if (!freeSlot) {
-      setAlertMessage(`Cannot duplicate: no track numbers available (max ${maxSlots} tracks).`);
-      return;
-    }
-
+    const [freeSlot] = getTrackSlotOptions(tracks).availableSlots;
     const newTrackId = `track_${Date.now()}_${randomIdSuffix()}`;
     const newTrack = duplicateTrack(track as unknown as Record<string, unknown>, {
       newId: newTrackId,
@@ -246,7 +293,7 @@ export const SelectTrackModal = ({
 
   return (
     <>
-      <Modal isOpen={isOpen} onClose={onClose} size="small">
+      <Modal isOpen={isOpen} onClose={onClose} size="medium">
         <ModalHeader title="TRACKS" onClose={onClose} />
 
         <div className="flex flex-col gap-4">
@@ -282,6 +329,8 @@ export const SelectTrackModal = ({
                           key={track.id}
                           track={track}
                           trackIndex={trackIndex}
+                          preparation={preparation}
+                          onPrepare={(trackId) => sendToProjector("track-prepare", { trackId })}
                           activeTrackId={activeTrackId}
                           inputType={String(inputType)}
                           globalMappings={globalMappings}
@@ -316,13 +365,6 @@ export const SelectTrackModal = ({
           fileAudioState={fileAudioState}
         />
       )}
-
-      <ConfirmationModal
-        isOpen={!!alertMessage}
-        onClose={() => setAlertMessage(null)}
-        message={alertMessage}
-        type="alert"
-      />
     </>
   );
 };

@@ -39,10 +39,15 @@ const nwWrldBridge = {
       ipcRenderer.sendSync("bridge:sandbox:registerToken", token) as unknown,
     unregisterToken: (token: unknown) =>
       ipcRenderer.sendSync("bridge:sandbox:unregisterToken", token) as unknown,
-    ensure: () => ipcRenderer.invoke("sandbox:ensure"),
+    ensure: (standby = false) => ipcRenderer.invoke("sandbox:ensure", standby),
+    promote: (token: string) => ipcRenderer.sendSync("sandbox:promote", token) === true,
+    onStandbyLost: (listener: (token: string) => void) => {
+      ipcRenderer.on("sandbox:standby-lost", (_event, token) => listener(token));
+    },
     request: (token: unknown, type: unknown, props: unknown) =>
       ipcRenderer.invoke("sandbox:request", { token, type, props }),
-    destroy: () => ipcRenderer.invoke("sandbox:destroy"),
+    destroy: (token: string | null, standby = false) =>
+      ipcRenderer.invoke("sandbox:destroy", token, standby),
   },
   workspace: {
     listModuleFiles: () => ipcRenderer.invoke("bridge:workspace:listModuleFiles"),

@@ -77,3 +77,18 @@ test("input config normalizer rejects invalid payloads", () => {
     null
   );
 });
+
+test("invalid or colliding preparation channels leave selection and triggers intact", () => {
+  const input = {
+    type: "midi",
+    methodTriggerChannel: 1,
+    trackSelectionChannel: 2,
+    port: 8000,
+    velocitySensitive: false,
+  };
+  for (const channel of [1, 2, 0, 17, 1.2, "3"]) {
+    assert.deepEqual(normalizeInputConfig({ ...input, trackPrepareChannel: channel }), input);
+  }
+  const assigned = { ...input, trackPrepareChannel: 3 };
+  assert.equal(normalizeInputConfig(assigned), assigned);
+});

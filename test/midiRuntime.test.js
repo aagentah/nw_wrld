@@ -92,3 +92,21 @@ test("midiPlayback: load falls back to 120bpm for invalid bpm inputs", () => {
   engine.load([], "120");
   assert.equal(engine.bpm, 120);
 });
+
+test("large sets have numeric OSC addresses without overriding explicit routes or wrapping MIDI", () => {
+  const tracks = Array.from({ length: 202 }, (_, i) => ({ name: "T" + (i + 1), trackSlot: i + 1 }));
+  const mappings = {
+    input: { noteMatchMode: "exactNote" },
+    trackMappings: {
+      osc: { 1: "/track/201", 55: "/track/sa55", 200: "" },
+      midi: { exactNote: { 1: 60, 202: 0 } },
+    },
+  };
+  const osc = buildMidiConfig(tracks, mappings, "osc").trackTriggersMap;
+  assert.equal(osc["/track/202"], "T202");
+  assert.equal(buildMidiConfig(tracks, {}, "osc").trackTriggersMap["/track/202"], "T202");
+  assert.equal(osc["/track/201"], "T1");
+  assert.equal(osc["/track/sa55"], "T55");
+  assert.equal(osc["/track/200"], undefined);
+  assert.deepEqual(buildMidiConfig(tracks, mappings, "midi").trackTriggersMap, { 60: "T1", 0: "T202" });
+});
