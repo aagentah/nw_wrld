@@ -9,6 +9,7 @@ type WorkspaceEventsContext = {
   lastRequestedTrackName: string | null;
   isLoadingTrack: boolean;
   pendingWorkspaceReload: boolean;
+  clearPreparation: () => void;
   deactivateActiveTrack: () => unknown;
   handleTrackSelection: (trackName: unknown) => unknown;
 };
@@ -18,6 +19,7 @@ export function initWorkspaceModulesChangedListener(this: WorkspaceEventsContext
   messaging?.onWorkspaceModulesChanged?.(() => {
     const trackName =
       (this.activeTrack as { name?: unknown } | null)?.name || this.lastRequestedTrackName || null;
+    this.clearPreparation();
     this.workspaceModuleSourceCache.clear();
     this.assetsBaseUrl = null;
 

@@ -252,6 +252,7 @@ export const DashboardModalLayer = ({
         onSelectWorkspace={onSelectWorkspace}
       />
       <InputMappingsModal
+        setInputConfig={setInputConfig}
         isOpen={isInputMappingsModalOpen}
         onClose={() => setIsInputMappingsModalOpen(false)}
         onBackToSettings={() => {

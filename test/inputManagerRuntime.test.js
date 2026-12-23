@@ -195,3 +195,37 @@ test("InputManager.attachProjectorWindow rebinds projector broadcast target", ()
   }
 });
 
+
+test("preparation passes the input boundary only with a mapped target source", () => {
+  const prepare = (data) => normalizeInputEventPayload({ type: "track-prepare", data });
+  assert.equal(
+    prepare({ source: "midi", note: 60, velocity: 100, channel: 3 }).type,
+    "track-prepare"
+  );
+  const osc = { source: "osc", address: "/prepare/sa04", identifier: "/track/sa04" };
+  assert.equal(prepare(osc).data.identifier, "/track/sa04");
+  assert.equal(prepare({ ...osc, identifier: "" }), null);
+  assert.equal(prepare({ source: "audio", channelName: "low", velocity: 100 }), null);
+});
+
+test("OSC prepare targets the matching track address without selecting it", async (t) => {
+  const { UDPPort } = require("osc");
+  const open = t.mock.method(UDPPort.prototype, "open", () => {});
+  const events = [];
+  const mgr = new InputManager(null, {
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => false,
+      send: (_channel, event) => events.push([event.type, event.data.identifier]),
+    },
+  });
+  await mgr.initOSC({ port: 8000 });
+  const port = open.mock.calls[0].this;
+  port.emit("message", { address: "/prepare/sa04", args: [{ value: 0 }] });
+  port.emit("message", { address: "/prepare/sa04" });
+  port.emit("message", { address: "/track/sa04" });
+  assert.deepEqual(events, [
+    ["track-prepare", "/track/sa04"],
+    ["track-selection", "/track/sa04"],
+  ]);
+});

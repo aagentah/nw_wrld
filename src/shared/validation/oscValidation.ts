@@ -1,4 +1,8 @@
-type OscAddressType = "track" | "channel";
+type OscAddressType = "track" | "prepare" | "channel";
+
+export function isValidOSCPrepareAddress(address: unknown): boolean {
+  return typeof address === "string" && /^\/prepare\/[^/\s]/.test(address.trim());
+}
 
 export function isValidOSCTrackAddress(address: unknown): boolean {
   if (!address || typeof address !== "string") return false;
@@ -17,11 +21,12 @@ export function isValidOSCChannelAddress(address: unknown): boolean {
 }
 
 export function isValidOSCAddress(address: unknown): boolean {
-  return isValidOSCTrackAddress(address) || isValidOSCChannelAddress(address);
+  return getOSCAddressType(address) !== null;
 }
 
 export function getOSCAddressType(address: unknown): OscAddressType | null {
   if (isValidOSCTrackAddress(address)) return "track";
+  if (isValidOSCPrepareAddress(address)) return "prepare";
   if (isValidOSCChannelAddress(address)) return "channel";
   return null;
 }
@@ -65,18 +70,18 @@ export function validateOSCAddress(
     };
   }
 
-  if (!isValidOSCAddress(trimmed)) {
+  const type = getOSCAddressType(trimmed);
+  if (!type) {
     return {
       valid: false,
-      error: "OSC address must start with '/track/' or '/ch/' (or '/channel/')",
-      suggestion: "Use '/track/name' for track selection or '/ch/name' for channel triggers",
+      error: "OSC address must start with '/track/', '/prepare/', '/ch/' or '/channel/'",
+      suggestion: "Use '/prepare/name' to prepare, '/track/name' to select or '/ch/name' to trigger",
     };
   }
 
-  const type = getOSCAddressType(trimmed);
   return {
     valid: true,
-    type: type === "track" || type === "channel" ? type : "track",
+    type,
     address: trimmed,
   };
 }

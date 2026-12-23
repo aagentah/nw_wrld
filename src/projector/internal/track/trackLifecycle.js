@@ -9,7 +9,114 @@ const notifyProjectorReady = () => {
   logger.log("✅ [PROJECTOR-IPC] Sent projector-ready signal to dashboard");
 };
 
+const enabledTrack = (track) => ({
+  ...track,
+  modules: Array.isArray(track.modules) ? track.modules.filter((m) => !m.disabled) : track.modules,
+});
+
+async function loadSources(track) {
+  const sources = {};
+  for (const module of track.modules) {
+    const type = String(module?.type || "").trim();
+    if (!type || Object.hasOwn(sources, type)) continue;
+    const src = await this.loadWorkspaceModuleSource(type);
+    sources[type] = { text: src?.text || "" };
+  }
+  return sources;
+}
+
+async function initialise(host, track, moduleSources) {
+  await host.ensureSandbox();
+  if (host.disposed) throw new Error("SANDBOX_DESTROYED");
+  const assetsBaseUrl = this.getAssetsBaseUrlForSandboxToken(host.token);
+  if (!assetsBaseUrl) throw new Error("ASSETS_BASE_URL_UNAVAILABLE");
+  return host.initTrack({ track, moduleSources, assetsBaseUrl });
+}
+
+function markReady(track, sources) {
+  getMessaging()?.sendToDashboard?.("workspace-modules-loaded", {
+    moduleIds: Object.keys(sources),
+    trackName: track.name,
+  });
+  this.activeModules = {};
+  for (const m of track.modules) {
+    const id = String(m?.id || "").trim();
+    if (id) this.activeModules[id] = [{}];
+  }
+  this.setRenderStatus?.("ready");
+}
+
+export function reportPreparation() {
+  getMessaging()?.sendToDashboard?.("track-preparation", {
+    trackId: this.standby?.track.id ?? null,
+    ready: !!this.standby?.ready,
+  });
+}
+
+export function clearPreparation() {
+  const previous = this.standby;
+  if (!previous) return;
+  this.standby = null;
+  previous.host.destroy();
+  this.reportPreparation();
+}
+
+export function prepareTrack(trackId, automatic = false) {
+  if (trackId == null || !this.workspacePath || this.previewModuleName) return;
+  const target = this.userData.find((t) => t.id === trackId);
+  if (!target || target.id === this.activeTrack?.id) return;
+  const track = enabledTrack(target);
+  if (!Array.isArray(track.modules) || !track.modules.length) return;
+  if (this.standby) {
+    if (automatic && !this.standby.automatic) return;
+    if (isEqual(this.standby.track, track)) {
+      if (!automatic) this.standby.automatic = false;
+      return this.standby.done;
+    }
+    this.clearPreparation();
+  }
+
+  const host = new TrackSandboxHost(null, true);
+  const slot = { track, host, automatic, ready: false, sources: null };
+  this.standby = slot;
+  this.reportPreparation();
+  slot.done = (async () => {
+    try {
+      slot.sources = await loadSources.call(this, track);
+      if (this.standby !== slot) return;
+      const result = await initialise.call(this, host, track, slot.sources);
+      if (this.standby !== slot) return;
+      if (!result?.ok) throw new Error(result?.error || "SANDBOX_TRACK_INIT_FAILED");
+      slot.ready = true;
+      this.reportPreparation();
+    } catch (error) {
+      if (this.standby !== slot) return;
+      this.clearPreparation();
+      logger.error("Could not prepare track", track.name, error);
+    }
+  })();
+  return slot.done;
+}
+
+export function reconcilePreparation() {
+  const tracks = this.userData;
+  if (this.standby) {
+    const target = tracks.find((t) => t.id === this.standby.track.id);
+    if (!target || !isEqual(enabledTrack(target), this.standby.track)) this.clearPreparation();
+    else if (!this.standby.automatic) return;
+  }
+  const index = tracks.findIndex((t) => t.id != null && t.id === this.activeTrack?.id);
+  const next = index >= 0 ? tracks[index + 1] : null;
+  if (this.config?.preloadNextTrack === false || !next || this.previewModuleName) {
+    this.clearPreparation();
+    return;
+  }
+  if (this.standby && this.standby.track.id !== next.id) this.clearPreparation();
+  this.prepareTrack(next.id, true);
+}
+
 export function deactivateActiveTrack() {
+  this.clearPreparation();
   if (!this.activeTrack || this.isDeactivating) return;
   this.isDeactivating = true;
 
@@ -145,6 +252,7 @@ export async function handleTrackSelection(trackName) {
       }
     }
 
+    this.reconcilePreparation();
     notifyProjectorReady();
   };
 
@@ -154,7 +262,6 @@ export async function handleTrackSelection(trackName) {
   };
 
   this.isLoadingTrack = true;
-  this.setRenderStatus?.("loading");
 
   const track = find(this.userData, { name: trackName });
   if (debugEnabled) logger.log("📦 [TRACK] Track found:", track);
@@ -174,12 +281,19 @@ export async function handleTrackSelection(trackName) {
 
   if (debugEnabled) logger.log("📦 [TRACK] Current activeTrack:", this.activeTrack);
 
-  const filteredTrack = {
-    ...track,
-    modules: Array.isArray(track.modules)
-      ? track.modules.filter((m) => !m.disabled)
-      : track.modules,
-  };
+  const filteredTrack = enabledTrack(track);
+  const slot = this.standby;
+  if (slot?.ready && isEqual(slot.track, filteredTrack) && slot.host.promote()) {
+    this.standby = null;
+    this.reportPreparation();
+    this.deactivateActiveTrack();
+    this.activeTrack = filteredTrack;
+    this.activeChannelHandlers = this.buildChannelHandlerMap(filteredTrack);
+    this.trackSandboxHost = slot.host;
+    this.trackModuleSources = slot.sources;
+    markReady.call(this, filteredTrack, slot.sources);
+    return finishLoadCycle();
+  }
 
   if (this.activeTrack && this.activeTrack.name !== trackName) {
     if (debugEnabled) {
@@ -210,6 +324,8 @@ export async function handleTrackSelection(trackName) {
     }
   }
 
+  this.clearPreparation();
+  this.setRenderStatus?.("loading");
   const modulesContainer = document.querySelector(".modules");
   if (debugEnabled) logger.log("📦 [TRACK] Modules container:", modulesContainer);
 
@@ -255,34 +371,14 @@ export async function handleTrackSelection(trackName) {
     this.activeTrack = filteredTrack;
     this.activeChannelHandlers = this.buildChannelHandlerMap(filteredTrack);
 
-    const moduleSources = {};
-    const seenTypes = new Set();
-    for (const m of filteredTrack.modules) {
-      const t = String(m?.type || "").trim();
-      if (!t || seenTypes.has(t)) continue;
-      seenTypes.add(t);
-      const src = await this.loadWorkspaceModuleSource(t);
-      moduleSources[t] = { text: src?.text || "" };
-    }
+    const moduleSources = await loadSources.call(this, filteredTrack);
+    if (this.activeTrack !== filteredTrack) return finishLoadCycle();
     this.trackModuleSources = moduleSources;
-    const moduleTypeList = Array.from(seenTypes);
-
     if (!this.trackSandboxHost) {
       this.trackSandboxHost = new TrackSandboxHost(modulesContainer);
     }
-
-    await this.trackSandboxHost.ensureSandbox();
-    const assetsBaseUrl = this.getAssetsBaseUrlForSandboxToken(this.trackSandboxHost.token);
-    if (!assetsBaseUrl) {
-      throw new Error("ASSETS_BASE_URL_UNAVAILABLE");
-    }
-
-    if (debugEnabled) logger.log("⏳ [TRACK] Waiting for sandbox track init...");
-    const res = await this.trackSandboxHost.initTrack({
-      track: filteredTrack,
-      moduleSources,
-      assetsBaseUrl,
-    });
+    const res = await initialise.call(this, this.trackSandboxHost, filteredTrack, moduleSources);
+    if (this.activeTrack !== filteredTrack) return finishLoadCycle();
     if (!res || res.ok !== true) {
       const resObj = res && typeof res === "object" ? res : {};
       const failedModuleType =
@@ -299,23 +395,7 @@ export async function handleTrackSelection(trackName) {
       }
       throw new Error(res?.error || "SANDBOX_TRACK_INIT_FAILED");
     }
-    try {
-      const messaging = getMessaging();
-      if (moduleTypeList.length) {
-        messaging?.sendToDashboard?.("workspace-modules-loaded", {
-          moduleIds: moduleTypeList,
-          trackName,
-        });
-      }
-    } catch {}
-
-    this.activeModules = {};
-    for (const m of filteredTrack.modules) {
-      const instanceId = String(m?.id || "").trim();
-      if (!instanceId) continue;
-      this.activeModules[instanceId] = [{}];
-    }
-    this.setRenderStatus?.("ready");
+    markReady.call(this, filteredTrack, moduleSources);
     if (debugEnabled) logger.log("✅ [TRACK] Sandbox track initialized");
 
     if (debugEnabled) {
@@ -324,6 +404,7 @@ export async function handleTrackSelection(trackName) {
       logger.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     }
   } catch (error) {
+    if (this.activeTrack !== filteredTrack) return finishLoadCycle();
     const errMessage =
       error && typeof error === "object" && "message" in error
         ? String(error.message || "")
@@ -340,9 +421,7 @@ export async function handleTrackSelection(trackName) {
       this.setRenderStatus?.("error", errMessage || "Track failed to load");
     }
     this.deactivateActiveTrack();
-  } finally {
-    this.isLoadingTrack = false;
   }
-  finalizeLoadCycle();
+  finishLoadCycle();
 }
 

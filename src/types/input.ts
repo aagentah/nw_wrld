@@ -69,7 +69,7 @@ export type MethodTriggerEventData =
   | FileMethodTriggerEvent;
 
 export type InputEventPayload =
-  | { type: "track-selection"; data: TrackSelectionEventData }
+  | { type: "track-selection" | "track-prepare"; data: TrackSelectionEventData }
   | { type: "method-trigger"; data: MethodTriggerEventData };
 
 export interface MidiDeviceInfo {

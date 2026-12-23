@@ -91,3 +91,29 @@ export const migrateToSets = (userData: unknown) => {
   } as Jsonish;
 };
 
+
+type NumberedTrack = { id?: string | number | null; trackSlot?: number | null };
+
+export function getTrackSlotOptions(
+  tracks: NumberedTrack[],
+  mappings: Record<string, unknown> = {},
+  excludeTrackId: string | number | null = null
+) {
+  const used = new Set<number>();
+  const slots = new Set<number>();
+  for (const track of tracks) {
+    const slot = track?.trackSlot;
+    if (typeof slot !== "number" || !Number.isSafeInteger(slot) || slot < 1) continue;
+    slots.add(slot);
+    if (excludeTrackId == null || String(track.id) !== String(excludeTrackId)) used.add(slot);
+  }
+  // A sparse import may have a very high number. Allocating up to that number can freeze the editor.
+  const count = Math.max(10, slots.size + 1);
+  for (let slot = 1; slot <= count; slot++) slots.add(slot);
+  for (const key of Object.keys(mappings)) {
+    const slot = Number(key);
+    if (Number.isSafeInteger(slot) && slot > 0) slots.add(slot);
+  }
+  const sorted = [...slots].sort((a, b) => a - b);
+  return { slots: sorted, availableSlots: sorted.filter((slot) => !used.has(slot)) };
+}

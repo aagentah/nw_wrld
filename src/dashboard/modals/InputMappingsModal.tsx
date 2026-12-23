@@ -6,8 +6,9 @@ import { TextInput, RadioButton, Select } from "../components/FormInputs";
 import { userDataAtom } from "../core/state";
 import { updateUserData } from "../core/utils";
 import { DEFAULT_GLOBAL_MAPPINGS } from "../../shared/config/defaultConfig";
-import { parsePitchClass, pitchClassToName } from "../../shared/midi/midiUtils";
-import { getMaxTrackSlots } from "../core/hooks/useTrackSlots";
+import { parsePitchClass, pitchClassToName, resolveTrackTrigger } from "../../shared/midi/midiUtils";
+import { getTrackSlotOptions } from "../../shared/utils/setUtils";
+import { isRecord } from "../../shared/utils/duplicateUtils";
 
 type ActiveTab = "midi-pitchClass" | "midi-exactNote" | "osc" | "audio" | "file";
 
@@ -15,12 +16,14 @@ type InputMappingsModalProps = {
   isOpen: boolean;
   onClose: () => void;
   onBackToSettings: () => void;
+  setInputConfig: (config: Record<string, unknown>) => void;
 };
 
 export const InputMappingsModal = ({
   isOpen,
   onClose,
   onBackToSettings,
+  setInputConfig,
 }: InputMappingsModalProps) => {
   const [userData, setUserData] = useAtom(userDataAtom);
   const [activeTab, setActiveTab] = useState<ActiveTab>("midi-pitchClass");
@@ -60,8 +63,12 @@ export const InputMappingsModal = ({
   const isMidi = activeTab.startsWith("midi-");
   const isAudioOrFile = activeTab === "audio" || activeTab === "file";
   const midiMode = activeTab === "midi-exactNote" ? "exactNote" : "pitchClass";
-  const trackSlots = getMaxTrackSlots(isMidi ? "midi" : activeTab);
   const triggerSlots = 12;
+  const input = (cfg?.input as Record<string, unknown>) || {};
+  const prepareChannels = Array.from({ length: 16 }, (_, i) => i + 1).filter(
+    (ch) => ch !== input.trackSelectionChannel && ch !== input.methodTriggerChannel
+  );
+  const prepareChannel = Number(input.trackPrepareChannel);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -119,10 +126,14 @@ export const InputMappingsModal = ({
       ) => {
         const candidates = makeCandidateList(defaultsObj);
         const used = new Set<number>();
+        for (const [slot, note] of Object.entries(mappingObj || {})) {
+          if (Number(slot) > 12 && typeof note === "number") used.add(note);
+        }
         const next: Record<string, unknown> = { ...(mappingObj || {}) };
 
         for (let slot = 1; slot <= 12; slot++) {
           const raw = next[String(slot)];
+          if (raw === "") continue;
           const n = typeof raw === "number" ? raw : null;
           if (isValidMidiNoteNumber(n) && !used.has(n)) {
             used.add(n);
@@ -132,7 +143,7 @@ export const InputMappingsModal = ({
         }
 
         for (let slot = 1; slot <= 12; slot++) {
-          if (isValidMidiNoteNumber(next[String(slot)])) continue;
+          if (next[String(slot)] === "" || isValidMidiNoteNumber(next[String(slot)])) continue;
           const pick = candidates.find((n) => isValidMidiNoteNumber(n) && !used.has(n));
           if (pick === undefined) continue;
           next[String(slot)] = pick;
@@ -242,6 +253,15 @@ export const InputMappingsModal = ({
   };
 
   if (!isOpen) return null;
+
+  const tracks = userData.sets.flatMap((set) =>
+    isRecord(set) && Array.isArray(set.tracks) ? set.tracks : []
+  );
+  const midi = isRecord(trackMappings.midi) ? trackMappings.midi : {};
+  const mapping = isMidi ? midi[midiMode] : trackMappings.osc;
+  const currentMap = isRecord(mapping) ? mapping : {};
+  const { slots: trackSlots } = getTrackSlotOptions(tracks, currentMap);
+  const assigned = new Set(Object.values(currentMap));
 
   const pitchClassOptions = Array.from({ length: 12 }).map((_, pc) => {
     const name = pitchClassToName(pc) || String(pc);
@@ -474,97 +494,92 @@ export const InputMappingsModal = ({
 
             {!isAudioOrFile && (
               <div>
-                <div className="opacity-50 text-[11px] mb-3 font-mono">
-                  Track Select Mappings (1-{trackSlots}):
+                <div className="mb-4 text-[11px] font-mono">
+                  {isMidi ? (
+                    <>
+                      <label className="flex items-center justify-between gap-3">
+                        Prepare Track MIDI channel
+                        <Select
+                          aria-label="Prepare Track MIDI channel"
+                          value={prepareChannels.includes(prepareChannel) ? prepareChannel : ""}
+                          onChange={(e) => {
+                            const next = { ...input };
+                            if (e.target.value) next.trackPrepareChannel = Number(e.target.value);
+                            else delete next.trackPrepareChannel;
+                            setInputConfig(next);
+                          }}
+                          className="w-24 py-1"
+                        >
+                          <option value="">Off</option>
+                          {prepareChannels.map((ch) => (
+                            <option key={ch} value={ch}>
+                              {ch}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                      <p className="mt-1 text-neutral-400">
+                        Send a Track Select note on this channel to prepare the track without
+                        switching.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-neutral-400">
+                      Prepare Track uses the same name as Track Select. Send /prepare/name before
+                      /track/name.
+                    </p>
+                  )}
                 </div>
+                <div className="opacity-50 text-[11px] mb-3 font-mono">Track Select Mappings:</div>
+                {isMidi && trackSlots.length > (midiMode === "pitchClass" ? 12 : 128) && (
+                  <p className="mb-3 pl-6 text-[11px] text-neutral-400">
+                    {midiMode === "pitchClass"
+                      ? "Pitch Class has 12 notes. Switch to Exact Note for up to 128."
+                      : "Exact Note has 128 notes. Use OSC for more addresses."}{" "}
+                    Choose Unassigned to free a note for another track.
+                  </p>
+                )}
                 <div className="pl-6">
                   <div className="grid grid-cols-2 gap-2">
-                    {Array.from({ length: trackSlots }, (_, i) => i + 1).map((slot) => (
+                    {trackSlots.map((slot) => (
                       <div key={slot} className="flex items-center gap-2">
                         <span className="text-neutral-500 text-[11px] font-mono w-12">
                           Track {slot}:
                         </span>
                         {isMidi ? (
-                          midiMode === "pitchClass" ? (
-                            <Select
-                              value={(() => {
-                                const tmMidi = (trackMappings as Record<string, unknown>).midi as
-                                  | Record<string, unknown>
-                                  | undefined;
-                                const pitchMap = tmMidi?.pitchClass as
-                                  | Record<string, unknown>
-                                  | undefined;
-                                const current = pitchMap?.[String(slot)] ?? tmMidi?.[String(slot)];
-                                if (typeof current === "number") return String(current);
-                                const pc = parsePitchClass(current);
-                                return pc === null ? "" : String(pc);
-                              })()}
-                              onChange={(e) =>
-                                updateTrackMapping(slot, parseInt(e.target.value, 10))
-                              }
-                              className="flex-1 text-[11px]"
-                            >
-                              <option value="" disabled>
-                                select pitch class…
-                              </option>
-                              {pitchClassOptions.map((opt) => (
-                                <option key={opt.value} value={String(opt.value)}>
+                          <Select
+                            aria-label={`Track ${slot}`}
+                            value={String(
+                              midiMode === "pitchClass"
+                                ? parsePitchClass(currentMap[slot] ?? midi[slot]) ?? ""
+                                : currentMap[slot] ?? ""
+                            )}
+                            onChange={(e) =>
+                              updateTrackMapping(
+                                slot,
+                                e.target.value === "" ? "" : Number(e.target.value)
+                              )
+                            }
+                            className="flex-1 text-[11px]"
+                          >
+                            <option value="">Unassigned</option>
+                            {(midiMode === "pitchClass" ? pitchClassOptions : exactNoteOptions).map(
+                              (opt) => (
+                                <option
+                                  key={opt.value}
+                                  value={String(opt.value)}
+                                  disabled={assigned.has(opt.value) && opt.value !== currentMap[slot]}
+                                >
                                   {opt.label}
                                 </option>
-                              ))}
-                            </Select>
-                          ) : (
-                            <Select
-                              value={(() => {
-                                const tmMidi = (trackMappings as Record<string, unknown>).midi as
-                                  | Record<string, unknown>
-                                  | undefined;
-                                const exactMap = tmMidi?.exactNote as
-                                  | Record<string, unknown>
-                                  | undefined;
-                                const current = exactMap?.[String(slot)];
-                                return isValidMidiNoteNumber(current) ? String(current) : "0";
-                              })()}
-                              onChange={(e) =>
-                                updateTrackMapping(slot, parseInt(e.target.value, 10))
-                              }
-                              className="flex-1 text-[11px]"
-                            >
-                              {exactNoteOptions.map((opt) => {
-                                const tmMidi = (trackMappings as Record<string, unknown>).midi as
-                                  | Record<string, unknown>
-                                  | undefined;
-                                const exactMap =
-                                  (tmMidi?.exactNote as Record<string, unknown> | undefined) ||
-                                  undefined;
-                                const selected = exactMap?.[String(slot)];
-                                const usedByOtherSlot = Object.entries(exactMap || {}).some(
-                                  ([s, v]) => {
-                                    if (parseInt(s, 10) === slot) return false;
-                                    return v === opt.value;
-                                  }
-                                );
-                                const disabled = usedByOtherSlot && opt.value !== selected;
-                                return (
-                                  <option
-                                    key={opt.value}
-                                    value={String(opt.value)}
-                                    disabled={disabled}
-                                  >
-                                    {opt.label}
-                                  </option>
-                                );
-                              })}
-                            </Select>
-                          )
+                              )
+                            )}
+                          </Select>
                         ) : (
                           <TextInput
+                            aria-label={`Track ${slot}`}
                             value={String(
-                              (
-                                (trackMappings as Record<string, unknown>).osc as
-                                  | Record<string, unknown>
-                                  | undefined
-                              )?.[String(slot)] ?? ""
+                              resolveTrackTrigger({ trackSlot: slot }, "osc", cfg) ?? ""
                             )}
                             onChange={(e) => updateTrackMapping(slot, e.target.value)}
                             className="flex-1 text-[11px]"

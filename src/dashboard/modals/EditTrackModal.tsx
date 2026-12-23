@@ -12,7 +12,7 @@ import { updateActiveSet } from "../core/utils";
 import { getActiveSetTracks } from "../../shared/utils/setUtils";
 import { HELP_TEXT } from "../../shared/helpText";
 import { useNameValidation } from "../core/hooks/useNameValidation";
-import { getMaxTrackSlots, useTrackSlots } from "../core/hooks/useTrackSlots";
+import { useTrackSlots } from "../core/hooks/useTrackSlots";
 import { parsePitchClass, pitchClassToName } from "../../shared/midi/midiUtils";
 import type { AudioCaptureState } from "../core/hooks/useDashboardAudioCapture";
 import type { FileAudioState } from "../core/hooks/useDashboardFileAudio";
@@ -78,7 +78,6 @@ export const EditTrackModal = ({
           : "midi";
   const noteMatchMode = inputConfig?.noteMatchMode === "exactNote" ? "exactNote" : "pitchClass";
   const globalMappings = (userData as Record<string, unknown>).config || {};
-  const maxTrackSlots = getMaxTrackSlots(inputType);
   const isAudioMode = inputType === "audio";
   const isFileMode = inputType === "file";
 
@@ -104,11 +103,11 @@ export const EditTrackModal = ({
   const { validate } = useNameValidation(tracks, trackId);
   const validation = validate(trackName);
 
-  const { availableSlots, getTrigger } = useTrackSlots(tracks, globalMappings, inputType, trackId);
+  const { slots, availableSlots, getTrigger } = useTrackSlots(tracks, globalMappings, inputType, trackId);
 
   const resolvedTrigger = getTrigger(trackSlot);
   const resolvedNoteName =
-    inputType === "midi"
+    inputType === "midi" && noteMatchMode === "pitchClass"
       ? (() => {
           const pc =
             typeof resolvedTrigger === "number"
@@ -405,11 +404,12 @@ export const EditTrackModal = ({
             <HelpIcon helpText={HELP_TEXT.trackSlot} />
           </div>
           <Select
+            aria-label="Track Number"
             value={trackSlot}
             onChange={(e) => setTrackSlot(parseInt(e.target.value, 10))}
             className="w-full py-1 font-mono"
           >
-            {Array.from({ length: maxTrackSlots }, (_, i) => i + 1).map((slot) => {
+            {slots.map((slot) => {
               const rawTrigger = getTrigger(slot);
               const trigger =
                 inputType === "midi"
@@ -417,10 +417,10 @@ export const EditTrackModal = ({
                     ? (() => {
                         const pc =
                           typeof rawTrigger === "number" ? rawTrigger : parsePitchClass(rawTrigger);
-                        if (pc === null) return String(rawTrigger || "").trim();
+                        if (pc === null) return String(rawTrigger).trim();
                         return pitchClassToName(pc) || String(pc);
                       })()
-                    : String(rawTrigger || "").trim()
+                    : String(rawTrigger).trim()
                   : rawTrigger;
               const takenBy = takenSlotToTrackName.get(slot) || "";
               const isTaken = Boolean(takenBy);
@@ -436,7 +436,7 @@ export const EditTrackModal = ({
             <div className="text-blue-500 text-[11px] mt-1 font-mono">
               ✓ Will use trigger: <span className="text-blue-500">{resolvedNoteName}</span>
             </div>
-          ) : resolvedTrigger ? (
+          ) : resolvedTrigger !== "" ? (
             <div className="text-blue-500 text-[11px] mt-1 font-mono">
               ✓ Will use trigger: {resolvedTrigger}
             </div>

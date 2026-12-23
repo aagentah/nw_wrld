@@ -7,6 +7,10 @@ on:
         description: "Optional tag to build (e.g. v0.5.1-beta). If empty, builds the selected branch ref."
         required: false
         type: string
+      mac_runner:
+        description: "Optional macOS runner label for this run (e.g. macos-26-intel). If empty, uses the MAC_RUNNER repo variable, else macos-latest."
+        required: false
+        type: string
   push:
     tags:
       - "v*"
@@ -17,7 +21,9 @@ permissions:
 jobs:
   mac:
     name: macOS DMG
-    runs-on: macos-latest
+    # GitHub cancels a job no runner picks up within 15 minutes, and its macOS pools
+    # starve independently. The MAC_RUNNER repo variable redirects tag builds without a commit.
+    runs-on: ${{ inputs.mac_runner || vars.MAC_RUNNER || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -15,10 +15,11 @@ This guide covers installation, setup, and basic usage of nw_wrld.
 9. [Editing Modules](#editing-modules)
 10. [Working with Assets](#working-with-assets)
 11. [Advanced: Connect External MIDI/OSC](#advanced-connect-external-midiosc)
-12. [Sending MIDI from Strudel (Steps)](#sending-midi-from-strudel-steps)
-13. [Troubleshooting](#troubleshooting)
-14. [Next Steps](#next-steps)
-15. [Further Reading](#further-reading)
+12. [Track Preloading](#track-preloading)
+13. [Sending MIDI from Strudel (Steps)](#sending-midi-from-strudel-steps)
+14. [Troubleshooting](#troubleshooting)
+15. [Next Steps](#next-steps)
+16. [Further Reading](#further-reading)
 
 ---
 
@@ -296,6 +297,22 @@ Many DAWs send note events on **MIDI Channel 1** by default. nw_wrld lets you ch
 - **Clean separation (two channels)**:
   - Route method trigger notes to Channel 1 and track selection notes to Channel 2 in your DAW.
   - Set **Method Triggers MIDI Channel** = `1` and **Track Select MIDI Channel** = `2` in nw_wrld.
+
+---
+
+## Track Preloading
+
+Sets have no fixed track count. **Create Track** and **Duplicate** use the first free track number. Reordering the set keeps existing numbers and mappings. In **Settings → Configure Mappings**, use OSC for large sets. New numbers use `/track/N` and `/prepare/N` when the address is free. Custom addresses take precedence. MIDI has 12 pitch classes or 128 exact notes per channel. Leave additional tracks unassigned or free a note and assign it to a different track.
+
+A track with large assets can take time to initialise. Prepare it ahead of the cue to keep the current visuals on screen while it loads. The projector keeps one active track and one standby. In **Tracks**, the **Prepare** button shows a spinner while the track loads, then changes to **Prepared**. The active track stays marked **Playing**. Select the prepared track as usual to bring it on screen.
+
+- **Sequential** works well for a fixed running order. **Settings → Preload next track** is on by default. The next row in the current set loads when a track becomes active. Preparation stops at the last row.
+- **Manual** works well for an improvised set. Click **Prepare** beside a track in **Tracks**. The active track keeps playing and the new choice replaces the previous standby. A track needs at least one enabled module.
+- **External** works well with a controller or a programmed set. Choose the corresponding external input in **Settings**. For OSC, use the name from the Track Select mapping. Send `/prepare/sa04` ahead of `/track/sa04`. For MIDI, open **Settings → Configure Mappings** and assign **Prepare Track MIDI channel** to a free channel. Send the same mapped note on that channel to prepare, then on the Track Select channel to activate. Both actions follow the selected pitch class or exact note mode. The preparation channel starts unassigned.
+
+Manual and external cues take priority for the current track and work even with automatic preparation off. A new selection starts the next preparation cycle. If the selected track is missing from standby, still loading or failed to prepare, it loads normally. Repeatedly selecting the playing track keeps your standby choice.
+
+Preparation runs module constructors and their load methods offscreen. Await any assets needed for the first frame in those methods. The standby is muted and receives no channel triggers. Animation frame loops pause after initialisation. Independent timers and wall clocks can still advance, so use a channel trigger for actions that must start on cue.
 
 ---
 

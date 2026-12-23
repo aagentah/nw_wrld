@@ -1,9 +1,7 @@
 import { useMemo, useCallback } from "react";
-import { isRecord, type JsonRecord } from "../../../shared/utils/duplicateUtils";
-
-export const getMaxTrackSlots = (inputType: string) => (inputType === "midi" ? 12 : 10);
-
-type InputType = string;
+import { isRecord } from "../../../shared/utils/duplicateUtils";
+import { getTrackSlotOptions } from "../../../shared/utils/setUtils";
+import { resolveTrackTrigger } from "../../../shared/midi/midiUtils";
 
 type TrackLike = {
   id?: string | number | null;
@@ -20,79 +18,25 @@ type GlobalMappingsLike = {
 export const useTrackSlots = (
   tracks: TrackLike[],
   globalMappings: GlobalMappingsLike,
-  inputType: InputType,
+  inputType: string,
   excludeTrackId: string | number | null = null
 ) => {
-  const usedSlots = useMemo(() => {
-    const excludeId = excludeTrackId == null ? null : String(excludeTrackId);
-    return new Set(
-      tracks
-        .filter((t) => {
-          if (!excludeId) return true;
-          const id = t?.id == null ? null : String(t.id);
-          return id !== excludeId;
-        })
-        .map((t) => t.trackSlot)
-        .filter(Boolean) as number[]
-    );
-  }, [tracks, excludeTrackId]);
-
-  const availableSlots = useMemo(() => {
-    const maxSlots = getMaxTrackSlots(inputType);
-    const slots: number[] = [];
-    for (let i = 1; i <= maxSlots; i++) {
-      if (!usedSlots.has(i)) {
-        slots.push(i);
-      }
-    }
-    return slots;
-  }, [usedSlots, inputType]);
+  const options = useMemo(() => {
+    const mappings = globalMappings?.trackMappings;
+    const byType = isRecord(mappings) ? mappings[inputType] : null;
+    const mode = globalMappings?.input?.noteMatchMode === "exactNote" ? "exactNote" : "pitchClass";
+    const byMode = inputType === "midi" && isRecord(byType) ? byType[mode] : null;
+    const configured = isRecord(byMode) ? byMode : isRecord(byType) ? byType : {};
+    return getTrackSlotOptions(tracks, configured, excludeTrackId);
+  }, [tracks, globalMappings, inputType, excludeTrackId]);
 
   const getTrigger = useCallback(
-    (slot: number | null | undefined) => {
-      if (!slot) return "";
-      const mappingsUnknown = globalMappings?.trackMappings;
-
-      if (inputType === "midi") {
-        const mode =
-          globalMappings?.input?.noteMatchMode === "exactNote" ? "exactNote" : "pitchClass";
-
-        const mappings = isRecord(mappingsUnknown) ? mappingsUnknown : null;
-        const midiMappingsUnknown = mappings ? mappings["midi"] : null;
-        const midiMappings = isRecord(midiMappingsUnknown)
-          ? (midiMappingsUnknown as JsonRecord)
-          : null;
-
-        const byModeUnknown = midiMappings ? midiMappings[mode] : null;
-        const byMode = isRecord(byModeUnknown) ? (byModeUnknown as JsonRecord) : null;
-        if (byMode) {
-          return (byMode[slot] ?? "") as string;
-        }
-        if (midiMappings) {
-          return (midiMappings[slot] ?? "") as string;
-        }
-        return "";
-      }
-
-      const mappings = isRecord(mappingsUnknown) ? mappingsUnknown : null;
-      const byTypeUnknown = mappings ? mappings[inputType] : null;
-      const byType = isRecord(byTypeUnknown) ? (byTypeUnknown as JsonRecord) : null;
-      return (byType?.[slot] ?? "") as string;
+    (trackSlot: number) => {
+      const value = resolveTrackTrigger({ trackSlot }, inputType, globalMappings);
+      return typeof value === "string" || typeof value === "number" ? value : "";
     },
     [globalMappings, inputType]
   );
 
-  const isSlotAvailable = useCallback(
-    (slot: number) => {
-      return availableSlots.includes(slot);
-    },
-    [availableSlots]
-  );
-
-  return {
-    usedSlots,
-    availableSlots,
-    getTrigger,
-    isSlotAvailable,
-  };
+  return { ...options, getTrigger };
 };

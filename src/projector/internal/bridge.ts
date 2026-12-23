@@ -10,13 +10,15 @@ export type NwWrldMessaging = {
 };
 
 export type NwWrldSandboxBridge = {
-  ensure?: () => Promise<unknown> | unknown;
+  ensure?: (standby: boolean) => Promise<unknown> | unknown;
+  promote?: (token: string) => boolean;
+  onStandbyLost?: (listener: (token: string) => void) => void;
   request?: (
     token: string,
     type: string,
     props: Record<string, unknown>
   ) => Promise<unknown> | unknown;
-  destroy?: () => Promise<unknown> | unknown;
+  destroy?: (token: string | null, standby: boolean) => Promise<unknown> | unknown;
 };
 
 export type NwWrldWorkspaceBridge = {

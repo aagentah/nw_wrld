@@ -20,6 +20,7 @@ type InputListenerContext = {
   activeTrack: { name?: unknown } | null;
   debugOverlayActive: boolean;
   queueDebugLog: (log: string) => unknown;
+  prepareTrack: (id: string | number) => unknown;
   handleTrackSelection: (trackName: unknown) => unknown;
   handleChannelMessage: (channelPath: string, debugContext?: Record<string, unknown>) => unknown;
 };
@@ -68,61 +69,30 @@ export function initInputListener(this: InputListenerContext) {
     );
 
     switch (type) {
-      case "track-selection":
-        if (debugEnabled) logger.log("🎯 [INPUT] Track selection event...");
-
-        if (data.source === "midi") {
-          const key = noteNumberToTriggerKey(
-            (data as { note?: unknown }).note,
-            noteMatchMode
-          );
-          const trackNameFromNote =
-            key !== null ? (midiConfig.trackTriggersMap as Record<string, unknown>)[String(key)] : null;
-          if (debugEnabled) {
-            logger.log(`🎯 [INPUT] Note ${data.note} maps to track:`, trackNameFromNote);
-          }
-
-          if (trackNameFromNote) {
-            if (debugEnabled) {
-              logger.log(`✅ [INPUT] Activating track: "${trackNameFromNote}"`);
-            }
-            trackName = trackNameFromNote;
-            this.handleTrackSelection(trackNameFromNote);
-          } else {
-            if (debugEnabled) {
-              logger.warn(`⚠️ [INPUT] Note ${data.note} not mapped to any track`);
-            }
-          }
-        } else if (data.source === "osc") {
-          const trackNameFromIdentifier = (midiConfig.trackTriggersMap as Record<string, unknown>)[
-            String((data as { identifier?: unknown }).identifier)
-          ];
-          if (debugEnabled) {
-            logger.log(
-              `🎯 [INPUT] OSC address ${data.identifier} maps to track:`,
-              trackNameFromIdentifier
-            );
-          }
-
-          if (trackNameFromIdentifier) {
-            if (debugEnabled) {
-              logger.log(`✅ [INPUT] Activating track: "${trackNameFromIdentifier}"`);
-            }
-            trackName = trackNameFromIdentifier;
-            this.handleTrackSelection(trackNameFromIdentifier);
-          } else {
-            if (debugEnabled) {
-              logger.warn(
-                `⚠️ [INPUT] OSC address ${data.identifier} not mapped to any track`
-              );
-              logger.log(
-                "📋 [INPUT] Available OSC mappings:",
-                Object.keys(midiConfig.trackTriggersMap as Record<string, unknown>)
-              );
-            }
-          }
+      case "track-prepare":
+      case "track-selection": {
+        const key =
+          data.source === "midi"
+            ? noteNumberToTriggerKey(data.note, noteMatchMode)
+            : data.identifier;
+        if (key == null) break;
+        const mapped = midiConfig.trackTriggersMap[String(key)];
+        if (typeof mapped !== "string") {
+          if (debugEnabled) logger.warn(`[INPUT] No track mapped to ${String(key)}`);
+          break;
+        }
+        if (debugEnabled) logger.log(`[INPUT] ${type}: ${String(key)} → ${mapped}`);
+        trackName = mapped;
+        if (type === "track-prepare") {
+          const target = Array.isArray(this.userData)
+            ? this.userData.find((track) => track?.name === mapped)
+            : null;
+          if (target?.id != null) this.prepareTrack(target.id);
+        } else {
+          this.handleTrackSelection(mapped);
         }
         break;
+      }
 
       case "method-trigger":
         if (debugEnabled) {
@@ -255,6 +225,7 @@ export function initInputListener(this: InputListenerContext) {
       } else if (data.source === "file") {
         log += `  Channel: ${(data as { channelName?: unknown }).channelName}\n`;
       }
+      if (type === "track-prepare") log += "  Action: Prepare Track\n";
       if (trackName) {
         log += `  Track: ${trackName}\n`;
       }

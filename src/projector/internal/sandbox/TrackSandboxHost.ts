@@ -20,7 +20,7 @@ export class TrackSandboxHost {
   token: string | null;
   disposed: boolean;
 
-  constructor(modulesContainer: unknown) {
+  constructor(modulesContainer: unknown, private standby = false) {
     this.modulesContainer = modulesContainer;
     this.token = null;
     this.disposed = false;
@@ -35,7 +35,8 @@ export class TrackSandboxHost {
     if (typeof ensure !== "function") {
       throw new Error(`[Projector] Sandbox bridge is unavailable.`);
     }
-    const res = await ensure();
+    const res = await ensure(this.standby);
+    if (this.disposed) return { ok: false, reason: "DISPOSED" };
     const token = String((res as { token?: unknown } | null)?.token || "").trim();
     if (!res || (res as { ok?: unknown }).ok !== true || !token) {
       throw new Error(
@@ -57,7 +58,7 @@ export class TrackSandboxHost {
       return { ok: false, error: "SANDBOX_BRIDGE_UNAVAILABLE" };
     }
     const res = await req(this.token as string, type, props || {});
-    if (this.disposed || !isStaleTokenResult(res)) {
+    if (this.standby || this.disposed || !isStaleTokenResult(res)) {
       return res;
     }
     // Token invalidated out-of-band (sandbox crash/respawn): re-ensure and resend once.
@@ -120,10 +121,22 @@ export class TrackSandboxHost {
     return this.request("destroyTrack", {});
   }
 
+  promote(): boolean {
+    if (this.disposed || !this.standby || !this.token) return false;
+    try {
+      if (!getBridge()?.sandbox?.promote?.(this.token)) return false;
+      this.standby = false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async destroy(): Promise<void> {
+    if (this.disposed) return;
     this.disposed = true;
     try {
-      await getBridge()?.sandbox?.destroy?.();
+      await getBridge()?.sandbox?.destroy?.(this.token, this.standby);
     } catch {}
     this.token = null;
   }

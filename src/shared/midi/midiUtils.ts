@@ -147,12 +147,19 @@ export function resolveTrackTrigger(
       }
     }
 
-    if (byInput && typeof byInput === "object") {
-      return (byInput as Record<string, unknown>)[String(trackSlot)];
+    if (typeof byInput === "object") {
+      const mapped = (byInput as Record<string, unknown>)[String(trackSlot)];
+      if (inputTypeKey === "osc" && mapped === undefined) {
+        const address = `/track/${trackSlot}`;
+        return Object.values(byInput).includes(address) ? "" : address;
+      }
+      return mapped;
     }
   }
 
-  return (t?.trackTrigger as unknown) || (t?.trackNote as unknown) || "";
+  const legacy = t?.trackTrigger || t?.trackNote;
+  if (!legacy && inputTypeKey === "osc" && trackSlot) return `/track/${trackSlot}`;
+  return legacy || "";
 }
 
 export function resolveChannelTrigger(
