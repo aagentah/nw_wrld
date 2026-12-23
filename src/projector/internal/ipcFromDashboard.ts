@@ -25,6 +25,10 @@ type DashboardIpcContext = {
 
   loadUserData: (setId: unknown) => unknown;
   applyConfigSettings: () => unknown;
+  prepareTrack: (trackId: string | number) => unknown;
+  clearPreparation: () => void;
+  reconcilePreparation: () => void;
+  reportPreparation: () => void;
   deactivateActiveTrack: () => unknown;
   handleTrackSelection: (trackName: unknown) => unknown;
   handleChannelMessage: (channelPath: string) => unknown;
@@ -86,6 +90,7 @@ export function initDashboardIpc(this: DashboardIpcContext) {
             logger.error("❌ [PROJECTOR-IPC] preview-module missing moduleName");
             return;
           }
+          this.clearPreparation();
           return this.previewModule(
             (props as { moduleName?: unknown }).moduleName,
             (props as { moduleData?: unknown }).moduleData,
@@ -180,6 +185,7 @@ export function initDashboardIpc(this: DashboardIpcContext) {
                   }
                 )
               ) {
+                this.reconcilePreparation();
                 return;
               }
             }
@@ -192,6 +198,16 @@ export function initDashboardIpc(this: DashboardIpcContext) {
         if (type === "set-activate") {
           this.loadUserData((props as { setId?: unknown }).setId);
           this.deactivateActiveTrack();
+          return;
+        }
+
+        if (type === "track-preparation-query") {
+          return this.reportPreparation();
+        }
+
+        if (type === "track-prepare") {
+          const id = props.trackId;
+          if (typeof id === "string" || typeof id === "number") this.prepareTrack(id);
           return;
         }
 

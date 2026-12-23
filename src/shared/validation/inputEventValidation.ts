@@ -31,7 +31,9 @@ export function normalizeInputEventPayload(
   const data = payloadObj.data;
 
   if (typeof type !== "string") return null;
-  if (type !== "track-selection" && type !== "method-trigger") return null;
+  if (type !== "track-selection" && type !== "track-prepare" && type !== "method-trigger") {
+    return null;
+  }
   if (!data || typeof data !== "object") return null;
   if (!isPlainObject(data)) return null;
   const dataObj = data as DataBag;
@@ -102,7 +104,7 @@ export function normalizeInputEventPayload(
   if (!isNonEmptyString(dataObj.address)) return null;
   const address = dataObj.address;
 
-  if (type === "track-selection") {
+  if (type === "track-selection" || type === "track-prepare") {
     if (!isNonEmptyString(dataObj.identifier)) return null;
     const identifier = dataObj.identifier;
     return {

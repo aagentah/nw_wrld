@@ -1,4 +1,4 @@
-import { BrowserView, ipcMain } from "electron";
+import { BrowserView, BrowserWindow, ipcMain } from "electron";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { srcDir, state } from "./state";
@@ -105,151 +105,124 @@ const unregisterSandboxToken = (token: unknown): boolean => {
   return true;
 };
 
-const updateSandboxViewBounds = (): void => {
-  if (
-    !state.sandboxView ||
-    !state.projector1Window ||
-    typeof (state.projector1Window as { isDestroyed?: unknown }).isDestroyed !== "function" ||
-    (state.projector1Window as { isDestroyed: () => boolean }).isDestroyed()
-  ) {
-    return;
-  }
-  try {
-    const getContentSize = (
-      state.projector1Window as {
-        getContentSize?: unknown;
-      }
-    ).getContentSize;
-    if (typeof getContentSize !== "function") return;
-    const [width, height] = getContentSize.call(state.projector1Window) as [number, number];
-    const setBounds = (state.sandboxView as { setBounds?: unknown }).setBounds;
-    if (typeof setBounds === "function") {
-      setBounds.call(state.sandboxView, { x: 0, y: 0, width, height });
-    }
-  } catch {}
+type Sandbox = {
+  view: BrowserView;
+  token: string;
+  loaded: Promise<boolean>;
+  stage: BrowserWindow | null;
 };
+
+let active: Sandbox | null = null;
+let standby: Sandbox | null = null;
+
+const projectorWindow = () => state.projector1Window as Electron.BrowserWindow | null;
+
+const updateSandboxViewBounds = (): void => {
+  const win = projectorWindow();
+  if (!win || win.isDestroyed()) return;
+  const [width, height] = win.getContentSize();
+  active?.view.setBounds({ x: 0, y: 0, width, height });
+  if (standby?.stage && !standby.stage.isDestroyed()) {
+    standby.stage.setContentSize(width, height);
+    standby.view.setBounds({ x: 0, y: 0, width, height });
+  }
+};
+
+function detachStage(slot: Sandbox) {
+  const stage = slot.stage;
+  slot.stage = null;
+  if (!stage || stage.isDestroyed()) return;
+  stage.removeBrowserView(slot.view);
+  stage.destroy();
+}
+
+function dispose(slot: Sandbox | null) {
+  if (!slot) return;
+  if (slot === active) active = null;
+  if (slot === standby) standby = null;
+  detachStage(slot);
+  unregisterSandboxToken(slot.token);
+  for (const [id, pending] of state.pendingSandboxRequests) {
+    if (pending.token !== slot.token) continue;
+    clearTimeout(pending.timeout);
+    state.pendingSandboxRequests.delete(id);
+    pending.resolve({ ok: false, error: "SANDBOX_DESTROYED" });
+  }
+  const win = projectorWindow();
+  if (win && !win.isDestroyed() && win.getBrowserViews().includes(slot.view)) {
+    win.removeBrowserView(slot.view);
+  }
+  const wc = slot.view.webContents;
+  if (!wc.isDestroyed()) wc.close();
+}
+
+export function discardStandby() {
+  dispose(standby);
+}
 
 const destroySandboxView = (): void => {
-  if (!state.sandboxView) return;
-  try {
-    const setBrowserView = (
-      state.projector1Window as {
-        setBrowserView?: unknown;
-      }
-    )?.setBrowserView;
-    if (typeof setBrowserView === "function") {
-      setBrowserView.call(state.projector1Window, null);
-    }
-  } catch {}
-  try {
-    const webContents = (state.sandboxView as { webContents?: unknown }).webContents;
-    const destroy = webContents && (webContents as { destroy?: unknown }).destroy;
-    if (typeof destroy === "function") {
-      destroy.call(webContents);
-    }
-  } catch {}
-  state.sandboxView = null;
-  state.sandboxViewWebContentsId = null;
+  discardStandby();
+  dispose(active);
 };
 
-const ensureSandboxView = (projectDir: string | null): unknown | null => {
-  if (
-    !state.projector1Window ||
-    typeof (state.projector1Window as { isDestroyed?: unknown }).isDestroyed !== "function" ||
-    (state.projector1Window as { isDestroyed: () => boolean }).isDestroyed()
-  )
-    return null;
-  if (
-    state.sandboxView &&
-    (state.sandboxView as { webContents?: unknown }).webContents &&
-    typeof (state.sandboxView as { webContents: { isDestroyed?: unknown } }).webContents
-      .isDestroyed === "function" &&
-    !(
-      state.sandboxView as { webContents: { isDestroyed: () => boolean } }
-    ).webContents.isDestroyed()
-  ) {
-    try {
-      const setBrowserView = (
-        state.projector1Window as {
-          setBrowserView?: unknown;
-        }
-      ).setBrowserView;
-      if (typeof setBrowserView === "function") {
-        setBrowserView.call(state.projector1Window, state.sandboxView);
-      }
-      updateSandboxViewBounds();
-    } catch {}
-    return state.sandboxView;
-  }
-
-  try {
-    destroySandboxView();
-  } catch {}
-
-  state.sandboxView = new BrowserView({
+function createSandbox(event: Electron.IpcMainInvokeEvent, projectDir: string, hidden: boolean) {
+  const win = projectorWindow();
+  if (!win || win.isDestroyed()) throw new Error("SANDBOX_VIEW_UNAVAILABLE");
+  const view = new BrowserView({
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
       preload: path.join(srcDir, "..", "dist", "runtime", "sandboxPreload.js"),
-      enableRemoteModule: false,
       backgroundThrottling: false,
       webgl: true,
-      enableHardwareAcceleration: true,
-      additionalArguments: [
-        "--nwWrldRequireProject=1",
-        projectDir && typeof projectDir === "string" ? `--nwWrldProjectDir=${projectDir}` : null,
-      ].filter(Boolean),
-    } as unknown as Electron.WebPreferences,
+      additionalArguments: ["--nwWrldRequireProject=1", `--nwWrldProjectDir=${projectDir}`],
+    },
   });
-
-  try {
-    const wc = (state.sandboxView as { webContents?: unknown }).webContents as
-      | { id?: unknown; on?: unknown; isDestroyed?: unknown }
-      | undefined;
-    state.sandboxViewWebContentsId = typeof wc?.id === "number" ? (wc.id as number) : null;
-    if (wc && typeof wc.on === "function") {
-      wc.on("render-process-gone", () => {
-        try {
-          if (state.activeSandboxToken) {
-            try {
-              unregisterSandboxToken(state.activeSandboxToken);
-            } catch {}
-          }
-          state.sandboxViewWebContentsId = null;
-          state.activeSandboxToken = null;
-          destroySandboxView();
-        } catch {}
-      });
-      wc.on("unresponsive", () => {
-        try {
-          if (state.activeSandboxToken) {
-            try {
-              unregisterSandboxToken(state.activeSandboxToken);
-            } catch {}
-          }
-          state.sandboxViewWebContentsId = null;
-          state.activeSandboxToken = null;
-          destroySandboxView();
-        } catch {}
-      });
+  const token = `nw_${Math.random().toString(16).slice(2)}_${Date.now()}`;
+  const wc = view.webContents;
+  const slot: Sandbox = { view, token, stage: null, loaded: Promise.resolve(false) };
+  if (hidden) standby = slot;
+  else active = slot;
+  const lost = () => {
+    if (slot !== active && slot !== standby) return;
+    if (slot === standby && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send("sandbox:standby-lost", token);
     }
-  } catch {}
-
+    dispose(slot);
+  };
   try {
-    const setBrowserView = (
-      state.projector1Window as {
-        setBrowserView?: unknown;
-      }
-    ).setBrowserView;
-    if (typeof setBrowserView === "function") {
-      setBrowserView.call(state.projector1Window, state.sandboxView);
+    if (!registerSandboxToken(event, token, projectDir).ok)
+      throw new Error("TOKEN_REGISTER_FAILED");
+    wc.once("render-process-gone", lost);
+    wc.once("unresponsive", lost);
+    wc.once("destroyed", lost);
+    if (hidden) {
+      wc.setAudioMuted(true);
+      // Detached and fully clipped views give module constructors a zero viewport.
+      slot.stage = new BrowserWindow({
+        show: false,
+        frame: false,
+        focusable: false,
+        skipTaskbar: true,
+        paintWhenInitiallyHidden: true,
+      });
+      slot.stage.setBrowserView(view);
+    } else {
+      win.setBrowserView(view);
     }
     updateSandboxViewBounds();
-  } catch {}
-
-  return state.sandboxView;
-};
+    const url = `nw-sandbox://app/moduleSandbox.html#token=${encodeURIComponent(token)}`;
+    slot.loaded = wc.loadURL(hidden ? url + "&standby=1" : url).then(
+      () => true,
+      () => false
+    );
+    return slot;
+  } catch (error) {
+    dispose(slot);
+    throw error;
+  }
+}
 
 const isProjectorEvent = (event: SenderEvent): boolean => {
   try {
@@ -277,63 +250,22 @@ const sandboxRequestAllowedTypes = new Set([
   "setMatrixForInstance",
 ]);
 
-const sendToSandbox = (payload: unknown): boolean => {
-  if (
-    !state.sandboxView ||
-    !(state.sandboxView as { webContents?: unknown }).webContents ||
-    typeof (state.sandboxView as { webContents: { isDestroyed?: unknown } }).webContents
-      .isDestroyed !== "function" ||
-    (state.sandboxView as { webContents: { isDestroyed: () => boolean } }).webContents.isDestroyed()
-  ) {
-    return false;
-  }
+function sandboxFor(token: string): Sandbox | null {
+  if (active?.token === token) return active;
+  if (standby?.token === token) return standby;
+  return null;
+}
+
+function sendToSandbox(payload: { token: string; [key: string]: unknown }): boolean {
+  const wc = sandboxFor(payload.token)?.view.webContents;
+  if (!wc || wc.isDestroyed()) return false;
   try {
-    const wc = (state.sandboxView as { webContents?: unknown }).webContents as {
-      send?: unknown;
-    };
-    if (typeof wc.send === "function") {
-      wc.send("sandbox:fromMain", payload);
-      return true;
-    }
-    return false;
+    wc.send("sandbox:fromMain", payload);
+    return true;
   } catch {
     return false;
   }
-};
-
-const destroySandboxForProjector = (ownerWebContentsId: number | null): void => {
-  if (state.activeSandboxToken) {
-    try {
-      unregisterSandboxToken(state.activeSandboxToken);
-    } catch {}
-    state.activeSandboxToken = null;
-  }
-
-  if (typeof ownerWebContentsId === "number") {
-    const tokens = state.sandboxOwnerWebContentsIdToTokens.get(ownerWebContentsId);
-    if (tokens && tokens.size) {
-      for (const t of tokens) {
-        try {
-          unregisterSandboxToken(t);
-        } catch {}
-      }
-    }
-  }
-
-  for (const [requestId, entry] of state.pendingSandboxRequests.entries()) {
-    try {
-      clearTimeout(entry.timeout);
-    } catch {}
-    try {
-      entry.resolve({ ok: false, error: "SANDBOX_DESTROYED" });
-    } catch {}
-    state.pendingSandboxRequests.delete(requestId);
-  }
-
-  try {
-    destroySandboxView();
-  } catch {}
-};
+}
 
 // Envelope keys differ by protocol on purpose: lifecycle channels (registerToken/ensure/
 // destroy) use `reason`; the sandbox message protocol (sandbox:request) uses `error`,
@@ -359,82 +291,81 @@ export function registerSandboxIpc(): void {
     event.returnValue = unregisterSandboxToken(token);
   });
 
-  ipcMain.handle("sandbox:ensure", async (event) => {
-    if (!isProjectorEvent(event))
-      return { ok: false, reason: "FORBIDDEN" };
+  ipcMain.handle("sandbox:ensure", async (event, hidden: unknown) => {
+    if (!isProjectorEvent(event)) return { ok: false, reason: "FORBIDDEN" };
     const projectDir = getProjectDirForEvent(event);
     if (!projectDir || !isExistingDirectory(projectDir)) {
       return { ok: false, reason: "PROJECT_DIR_MISSING" };
     }
 
-    if (state.sandboxEnsureInFlight) {
-      try {
-        await state.sandboxEnsureInFlight;
-      } catch {}
-    }
-
-    const view = ensureSandboxView(projectDir);
-    const wc = view && (view as { webContents?: unknown }).webContents;
+    let slot = hidden === true ? standby : active;
+    const entry = slot && state.sandboxTokenToProjectDir.get(slot.token);
     if (
-      !view ||
-      !wc ||
-      typeof (wc as { isDestroyed?: unknown }).isDestroyed !== "function" ||
-      (wc as { isDestroyed: () => boolean }).isDestroyed()
+      !slot ||
+      slot.view.webContents.isDestroyed() ||
+      entry?.projectDir !== projectDir ||
+      entry.ownerWebContentsId !== event.sender.id ||
+      hidden === true
     ) {
-      return { ok: false, reason: "SANDBOX_VIEW_UNAVAILABLE" };
-    }
-
-    if (state.activeSandboxToken) {
-      const entry = state.sandboxTokenToProjectDir.get(state.activeSandboxToken) || null;
-      if (entry?.projectDir === projectDir) {
-        return { ok: true, token: state.activeSandboxToken };
-      }
+      dispose(slot);
       try {
-        unregisterSandboxToken(state.activeSandboxToken);
-      } catch {}
-      state.activeSandboxToken = null;
-    }
-
-    const p = (async () => {
-      const token = `nw_${Math.random().toString(16).slice(2)}_${Date.now()}`;
-      const reg = registerSandboxToken(event, token, projectDir);
-      if (!reg || reg.ok !== true) {
-        return { ok: false, reason: reg?.reason || "TOKEN_REGISTER_FAILED" };
-      }
-
-      const url = `nw-sandbox://app/moduleSandbox.html#token=${encodeURIComponent(token)}`;
-      try {
-        const loadURL = (wc as { loadURL?: unknown }).loadURL;
-        if (typeof loadURL !== "function") {
-          unregisterSandboxToken(token);
-          return { ok: false, reason: "SANDBOX_LOAD_FAILED" };
-        }
-        await loadURL.call(wc, url);
+        slot = createSandbox(event, projectDir, hidden === true);
       } catch {
-        unregisterSandboxToken(token);
-        return { ok: false, reason: "SANDBOX_LOAD_FAILED" };
+        return { ok: false, reason: "SANDBOX_VIEW_UNAVAILABLE" };
       }
+    }
+    const loaded = await slot.loaded;
+    if (slot !== (hidden === true ? standby : active)) {
+      return { ok: false, reason: "SANDBOX_DESTROYED" };
+    }
+    if (!loaded) {
+      dispose(slot);
+      return { ok: false, reason: "SANDBOX_LOAD_FAILED" };
+    }
+    return { ok: true, token: slot.token };
+  });
 
-      state.activeSandboxToken = token;
-      return { ok: true, token };
-    })();
-
-    state.sandboxEnsureInFlight = p;
+  // Select and a method trigger can arrive back-to-back. Finish the swap before
+  // the projector handles another message or that first cue goes to the old view.
+  ipcMain.on("sandbox:promote", (event, token: unknown) => {
+    let promoted = false;
     try {
-      return await p;
+      const win = projectorWindow();
+      const next = standby;
+      if (!isProjectorEvent(event) || !win || !next || next.token !== token) return;
+      const entry = state.sandboxTokenToProjectDir.get(next.token);
+      if (
+        !entry ||
+        entry.ownerWebContentsId !== event.sender.id ||
+        entry.projectDir !== getProjectDirForEvent(event) ||
+        next.view.webContents.isDestroyed()
+      )
+        return;
+      const previous = active;
+      if (!next.stage || next.stage.isDestroyed()) return;
+      detachStage(next);
+      win.setBrowserView(next.view);
+      next.view.webContents.setAudioMuted(false);
+      next.view.webContents.send("sandbox:fromMain", {
+        __nwWrldSandbox: true,
+        type: "activateStandby",
+        token,
+      });
+      active = next;
+      standby = null;
+      promoted = true;
+      dispose(previous);
+    } catch (error) {
+      console.error("[Sandbox] Standby handoff failed", error);
     } finally {
-      if (state.sandboxEnsureInFlight === p) state.sandboxEnsureInFlight = null;
+      event.returnValue = promoted;
     }
   });
 
-  ipcMain.handle("sandbox:destroy", async (event) => {
-    if (!isProjectorEvent(event))
-      return { ok: false, reason: "FORBIDDEN" };
-    const ownerId =
-      typeof (event)?.sender?.id === "number"
-        ? ((event).sender?.id as number)
-        : null;
-    destroySandboxForProjector(ownerId);
+  ipcMain.handle("sandbox:destroy", (event, token: unknown, hidden: unknown) => {
+    if (!isProjectorEvent(event)) return { ok: false, reason: "FORBIDDEN" };
+    const slot = hidden === true ? standby : active;
+    if (slot && (token == null || slot.token === token)) dispose(slot);
     return { ok: true };
   });
 
@@ -496,14 +427,17 @@ export function registerSandboxIpc(): void {
       typeof (event)?.sender?.id === "number"
         ? ((event).sender?.id as number)
         : null;
-    if (!senderId || senderId !== state.sandboxViewWebContentsId) return;
+    if (!senderId) return;
     const data = payload as unknown;
     if (!data || typeof data !== "object") return;
 
     const token = String((data as { token?: unknown })?.token || "").trim();
 
+    const source = sandboxFor(token);
+    if (!source || source.view.webContents.id !== senderId) return;
+
     if ((data as { __nwWrldSandboxPerf?: unknown }).__nwWrldSandboxPerf) {
-      if (!token || !state.activeSandboxToken || token !== state.activeSandboxToken) return;
+      if (source !== active) return;
       const stats = normalizeSandboxPerfStats((data as { stats?: unknown })?.stats);
       if (!stats) return;
       const dashboard = state.dashboardWindow as {
@@ -553,9 +487,6 @@ export function registerSandboxIpc(): void {
       (data as { __nwWrldSandbox?: unknown }).__nwWrldSandbox &&
       (data as { type?: unknown }).type === "sdk:readAssetText"
     ) {
-      if (!state.activeSandboxToken || token !== state.activeSandboxToken) {
-        return;
-      }
       const entry = state.sandboxTokenToProjectDir.get(token) || null;
       const projectDir = entry?.projectDir || null;
       const relPath = String((data as { props?: { relPath?: unknown } })?.props?.relPath || "");
@@ -582,9 +513,6 @@ export function registerSandboxIpc(): void {
       (data as { __nwWrldSandbox?: unknown }).__nwWrldSandbox &&
       (data as { type?: unknown }).type === "sdk:listAssets"
     ) {
-      if (!state.activeSandboxToken || token !== state.activeSandboxToken) {
-        return;
-      }
       const entry = state.sandboxTokenToProjectDir.get(token) || null;
       const projectDir = entry?.projectDir || null;
       const relDir = String((data as { props?: { relDir?: unknown } })?.props?.relDir || "");
@@ -621,7 +549,6 @@ export function registerSandboxIpc(): void {
 export {
   updateSandboxViewBounds,
   destroySandboxView,
-  ensureSandboxView,
   unregisterSandboxToken,
   registerSandboxToken,
 };

@@ -8,7 +8,7 @@ import { normalizeDashboardProjectorMessage } from "../../shared/validation/dash
 import { normalizeOpenExternalUrl } from "../../shared/validation/openExternalValidation";
 import { srcDir, state } from "./state";
 import { getProjectJsonDirForMain, startWorkspaceWatcher } from "./workspace";
-import { destroySandboxView, updateSandboxViewBounds } from "./sandbox";
+import { discardStandby, destroySandboxView, updateSandboxViewBounds } from "./sandbox";
 
 type Jsonish = string | number | boolean | null | undefined | object;
 
@@ -335,6 +335,9 @@ const createProjectorWindow = (projectDir: string | null): BrowserWindow => {
     });
   } catch {}
 
+  projectorWindow.webContents.on("did-navigate", () => {
+    if (state.projector1Window === projectorWindow) discardStandby();
+  });
   projectorWindow.loadFile(path.join(srcDir, "projector", "views", "projector.html"));
   projectorWindow.on("resize", () => {
     updateSandboxViewBounds();

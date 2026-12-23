@@ -44,7 +44,10 @@ export function normalizeInputConfig(value: unknown): InputConfig | null {
   const deviceName = asNonEmptyStringPreserve(value.deviceName) || undefined;
   const noteMatchMode = asNonEmptyStringPreserve(value.noteMatchMode) || undefined;
 
-  let changed = false;
+  const prepare = asIntInRange(value.trackPrepareChannel, 1, 16);
+  const prepareChannel =
+    prepare !== trackSelectionChannel && prepare !== methodTriggerChannel ? prepare : null;
+  let changed = value.trackPrepareChannel != null && prepareChannel == null;
   if (value.type !== type) changed = true;
   if (value.trackSelectionChannel !== trackSelectionChannel) changed = true;
   if (value.methodTriggerChannel !== methodTriggerChannel) changed = true;
@@ -57,6 +60,7 @@ export function normalizeInputConfig(value: unknown): InputConfig | null {
   if (!changed) return value as unknown as InputConfig;
 
   const out = { ...(value as Record<string, unknown>) } as Record<string, unknown>;
+  if (prepareChannel == null) delete out.trackPrepareChannel;
   out.type = type;
   out.trackSelectionChannel = trackSelectionChannel;
   out.methodTriggerChannel = methodTriggerChannel;

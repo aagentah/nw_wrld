@@ -4,7 +4,7 @@ import { getActiveSetTracks, migrateToSets } from "../shared/utils/setUtils";
 import { getProjectDir } from "../shared/utils/projectDir";
 import logger from "./helpers/logger";
 
-import { getMessaging } from "./internal/bridge";
+import { getBridge, getMessaging } from "./internal/bridge";
 import { queueDebugLog } from "./internal/debugLog";
 import { initDashboardIpc } from "./internal/ipcFromDashboard";
 import { initInputListener } from "./internal/inputListener";
@@ -28,12 +28,17 @@ import {
 } from "./internal/track/channelDispatch";
 import { executeMethods } from "./internal/track/methodExecutor";
 import {
+  clearPreparation,
+  prepareTrack,
+  reconcilePreparation,
+  reportPreparation,
   deactivateActiveTrack,
   handleTrackSelection,
 } from "./internal/track/trackLifecycle.js";
 
 const Projector = {
   activeTrack: null,
+  standby: null,
   activeModules: {},
   activeChannelHandlers: {},
   lastRequestedTrackName: null,
@@ -156,6 +161,10 @@ const Projector = {
   applyConfigSettings,
   toggleAspectRatioStyle,
   setBg,
+  clearPreparation,
+  prepareTrack,
+  reconcilePreparation,
+  reportPreparation,
   deactivateActiveTrack,
   handleTrackSelection,
   handleChannelMessage,
@@ -176,6 +185,10 @@ const Projector = {
       messaging?.sendToDashboard?.("projector-ready", {});
     }
 
+    getBridge()?.sandbox?.onStandbyLost?.((token) => {
+      if (this.standby?.host.token === token) this.clearPreparation();
+    });
+    this.reportPreparation();
     this.initWorkspaceModulesChangedListener();
     this.initDashboardIpc();
     this.initInputListener();

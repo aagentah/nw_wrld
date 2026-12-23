@@ -1,6 +1,6 @@
 import { WebMidi, type Input as WebMidiInput } from "webmidi";
 import { UDPPort, type OscMessage, type OscError } from "osc";
-import { isValidOSCChannelAddress, isValidOSCTrackAddress } from "../shared/validation/oscValidation";
+import { isValidOSCChannelAddress, isValidOSCPrepareAddress, isValidOSCTrackAddress } from "../shared/validation/oscValidation";
 import { normalizeInputEventPayload } from "../shared/validation/inputEventValidation";
 import type {
   InputEventPayload,
@@ -367,6 +367,14 @@ class InputManager {
                   : 127;
             const velocity = midiConfig.velocitySensitive ? rawAttack : 127;
 
+            if (
+              channel === midiConfig.trackPrepareChannel &&
+              channel !== midiConfig.trackSelectionChannel &&
+              channel !== midiConfig.methodTriggerChannel
+            ) {
+              this.broadcast("track-prepare", { note, channel, velocity, source: "midi" });
+              return;
+            }
             if (channel === midiConfig.trackSelectionChannel) {
               this.broadcast("track-selection", {
                 note,
@@ -442,9 +450,10 @@ class InputManager {
           return;
         }
 
-        if (isValidOSCTrackAddress(address)) {
-          this.broadcast("track-selection", {
-            identifier: address,
+        const preparing = isValidOSCPrepareAddress(address);
+        if (preparing || isValidOSCTrackAddress(address)) {
+          this.broadcast(preparing ? "track-prepare" : "track-selection", {
+            identifier: preparing ? "/track/" + address.slice("/prepare/".length) : address,
             source: "osc",
             address,
           });
@@ -465,6 +474,7 @@ class InputManager {
         console.warn(
           `[InputManager] ⚠️ OSC message ignored (invalid prefix): "${address}"\n` +
             `  Expected format:\n` +
+            `    /prepare/name → Prepare track\n` +
             `    /track/name → Select track\n` +
             `    /ch/name or /channel/name → Trigger channel\n` +
             `  Example: Set GrabberSender name to "track/intro" or "ch/bass"`

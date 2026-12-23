@@ -7,6 +7,7 @@ export interface InputConfig {
   deviceId?: string;
   deviceName?: string;
   trackSelectionChannel: number;
+  trackPrepareChannel?: number;
   methodTriggerChannel: number;
   velocitySensitive: boolean;
   noteMatchMode?: NoteMatchMode | string;
