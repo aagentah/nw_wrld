@@ -433,13 +433,29 @@ This creates Linux artifacts (typically `.AppImage` and `.deb`) in the `release/
 
 ### Automated Releases
 
-The project uses GitHub Actions to automatically build and attach release artifacts (a single universal macOS DMG covering arm64 + x64, Windows portable `.exe`, and Linux `.AppImage` + `.deb`). A `SHA256SUMS` file is also attached for verifying downloads:
+Releases are built by GitHub Actions (`.github/workflows/release.yml`). Each one carries a universal macOS DMG (arm64 + x64, signed and notarised), a Windows portable `.exe`, a Linux `.AppImage` and `.deb`, and a `SHA256SUMS` file for verifying downloads.
 
-1. Tag a new version: `git tag v0.5.1-beta`
-2. Push the tag: `git push origin v0.5.1-beta`
-3. GitHub Actions builds the artifacts and creates a release automatically
+Work lands on `develop` first. `main` only moves when a release is cut:
 
-See `.github/workflows/release.yml` for the CI configuration.
+1. Merge the changes for the release into `develop` through pull requests.
+2. Bump the version on `develop`: `npm version X.Y.Z-beta --no-git-tag-version`, then commit `package.json` and `package-lock.json`.
+3. Open a "Release X.Y.Z-beta" pull request from `develop` into `main` and merge it.
+4. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z-beta <sha>` then `git push origin vX.Y.Z-beta`.
+5. The tag starts the workflow. It builds all three platforms and publishes the GitHub Release with the artifacts attached.
+
+Nothing is published unless every platform builds, so a failed run leaves no release behind.
+
+To test the build without publishing, run the workflow by hand on a branch (Actions, "Release", "Run workflow") and leave the tag field empty. It builds and signs every platform and skips the publish step.
+
+The macOS job signs and notarises with credentials held as repository secrets, so that job only passes in this repository, not in a fork.
+
+To check a download, put it in the same folder as `SHA256SUMS` and run:
+
+```bash
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+On Windows, `Get-FileHash <file> -Algorithm SHA256` prints the hash to compare against the line in `SHA256SUMS`.
 
 ---
 

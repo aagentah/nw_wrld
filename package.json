@@ -197,6 +197,9 @@
         "!**/node_modules/**/prebuilds/win32-ia32/**"
       ]
     },
+    "portable": {
+      "artifactName": "${productName}.${version}.${ext}"
+    },
     "linux": {
       "target": [
         "AppImage",
