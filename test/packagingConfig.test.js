@@ -117,7 +117,7 @@ test("release workflow grants repository write access to the publish job only", 
   assert.equal(writes[0] > publishJob, true);
   const between = lines.slice(publishJob + 1, writes[0]);
   assert.equal(
-    between.some((l) => /^  [A-Za-z_][\w-]*:\s*$/.test(l)),
+    between.some((l) => /^ {2}[A-Za-z_][\w-]*:\s*$/.test(l)),
     false
   );
 });
