@@ -70,3 +70,61 @@ test("gitignore does not accidentally drop required build resources", () => {
   assert.equal(gitignore.includes("!build/logo.ico"), true);
 });
 
+
+const workflowsDir = path.join(repoRoot, ".github", "workflows");
+
+const workflowLines = (file) => readText(path.join(workflowsDir, file)).split("\n");
+
+test("workflows pin every action to a commit and keep checkouts free of stored credentials", () => {
+  const files = fs.readdirSync(workflowsDir).filter((f) => f.endsWith(".yml"));
+  assert.equal(files.length > 0, true);
+  for (const file of files) {
+    const lines = workflowLines(file);
+    lines.forEach((line, i) => {
+      const uses = line.match(/^\s*-?\s*uses:\s*(\S+)/);
+      if (!uses) return;
+      assert.match(
+        uses[1],
+        /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/,
+        `${file}:${i + 1} should pin ${uses[1]} to a full commit SHA`
+      );
+      if (!uses[1].startsWith("actions/checkout@")) return;
+      const rest = lines.slice(i + 1);
+      const end = rest.findIndex((l) => /^\s*- /.test(l) || /^\S/.test(l));
+      const step = end === -1 ? rest : rest.slice(0, end);
+      assert.equal(
+        step.some((l) => /^\s*persist-credentials:\s*false\s*$/.test(l)),
+        true,
+        `${file}:${i + 1} checkout should set persist-credentials: false`
+      );
+    });
+  }
+});
+
+test("release workflow grants repository write access to the publish job only", () => {
+  const lines = workflowLines("release.yml");
+  const top = lines.indexOf("permissions:");
+  assert.notEqual(top, -1);
+  assert.equal(lines[top + 1], "  contents: read");
+
+  const writes = lines
+    .map((l, i) => (/^\s*contents:\s*write\s*$/.test(l) ? i : -1))
+    .filter((i) => i !== -1);
+  assert.equal(writes.length, 1);
+
+  const publishJob = lines.indexOf("  github_release:");
+  assert.notEqual(publishJob, -1);
+  assert.equal(writes[0] > publishJob, true);
+  const between = lines.slice(publishJob + 1, writes[0]);
+  assert.equal(
+    between.some((l) => /^  [A-Za-z_][\w-]*:\s*$/.test(l)),
+    false
+  );
+});
+
+test("ci workflow runs with a read-only token", () => {
+  const lines = workflowLines("ci.yml");
+  const top = lines.indexOf("permissions:");
+  assert.notEqual(top, -1);
+  assert.equal(lines[top + 1], "  contents: read");
+});
