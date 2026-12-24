@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { dialog, ipcMain } from "electron";
+import { app, dialog, ipcMain } from "electron";
 
 import { state, srcDir } from "./state";
 import { isExistingDirectory } from "./pathSafety";
@@ -350,7 +350,13 @@ export function registerWorkspaceSelectionIpc({
   createWindow: (projectDir: string | null) => void;
 }) {
   ipcMain.handle("workspace:select", async () => {
+    const projectParent = state.currentProjectDir ? path.dirname(state.currentProjectDir) : null;
     const result = await dialog.showOpenDialog({
+      // Electron 43+ opens in Downloads and no longer reopens the last folder unless told where to start.
+      defaultPath:
+        projectParent && isExistingDirectory(projectParent)
+          ? projectParent
+          : app.getPath("documents"),
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
