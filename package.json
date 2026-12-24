@@ -15,7 +15,7 @@
     "build:scripts": "tsc -p tsconfig.scripts.json",
     "check:runtime-lane": "npm run build:scripts && node dist/scripts/checkRuntimeLaneNoDuplicateSources.js",
     "test:unit": "npm run build:runtime && npm run check:runtime-lane && node --test test/*.test.js",
-    "test:e2e": "npm run build:runtime && npm run build && playwright test",
+    "test:e2e": "npm run build:runtime && npm run build && install-electron && playwright test",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier . --write",
@@ -37,7 +37,7 @@
     "dist:linux": "npm run build:renderer && electron-builder --linux --publish never"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "keywords": [
     "midi",
@@ -85,7 +85,7 @@
     "@babel/preset-typescript": "^7.28.5",
     "@electron/fuses": "^1.8.0",
     "@playwright/test": "1.60.0",
-    "@types/node": "^20.0.0",
+    "@types/node": "^24.0.0",
     "@types/react": "^18.3.27",
     "@types/react-dom": "^18.3.7",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
@@ -95,7 +95,7 @@
     "concurrently": "^8.2.2",
     "css-loader": "^6.10.0",
     "dmg-builder": "26.18.1",
-    "electron": "^39.8.10",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.1",
     "electron-builder-squirrel-windows": "26.18.1",
     "eslint": "^8.0.0",

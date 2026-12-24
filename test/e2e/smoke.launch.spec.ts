@@ -1,7 +1,12 @@
 import { test, expect } from "@playwright/test";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { createTestWorkspace } from "./fixtures/testWorkspace";
 import { launchNwWrld } from "./fixtures/launchElectron";
 import type { Page } from "playwright";
+
+const repoRoot = path.join(__dirname, "..", "..");
+const major = (version: string) => Number(/\d+/.exec(version)?.[0]);
 
 const expectBridgeProjectDir = async (page: Page, dir: string) => {
   const maxAttempts = 3;
@@ -48,6 +53,30 @@ test("launches with a test workspace dir and exposes it in both windows", async 
 
     await expectBridgeProjectDir(dashboard, dir);
     await expectBridgeProjectDir(projector, dir);
+  } finally {
+    try {
+      await app.close();
+    } catch {}
+    await cleanup();
+  }
+});
+
+test("the main process runs the Electron major in package.json and the Node major in .nvmrc", async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+  const declared = {
+    electron: major(pkg.devDependencies.electron),
+    node: major(fs.readFileSync(path.join(repoRoot, ".nvmrc"), "utf8")),
+  };
+  const { dir, cleanup } = await createTestWorkspace();
+  const app = await launchNwWrld({ projectDir: dir });
+
+  try {
+    const running = await app.evaluate(() => ({
+      electron: process.versions.electron,
+      node: process.versions.node,
+    }));
+
+    expect({ electron: major(running.electron), node: major(running.node) }).toEqual(declared);
   } finally {
     try {
       await app.close();

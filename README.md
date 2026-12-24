@@ -48,7 +48,7 @@ This project is currently in beta. Downloadable installers are provided via GitH
 
 Build from source to contribute or customize:
 
-**Prerequisites:** Node.js v20+ and basic terminal knowledge
+**Prerequisites:** Node.js v24 (v22.12 at minimum) and basic terminal knowledge
 
 ```bash
 # 1. Clone the repository

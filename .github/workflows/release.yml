@@ -30,7 +30,7 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 20.19.5
+          node-version: 24.24.0
           cache: npm
       - name: Debug env + lockfile
         run: |
@@ -77,7 +77,7 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 20.19.5
+          node-version: 24.24.0
           cache: npm
       - name: Debug env + lockfile
         run: |
@@ -108,7 +108,7 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 20.19.5
+          node-version: 24.24.0
           cache: npm
       - name: Debug env + lockfile
         run: |

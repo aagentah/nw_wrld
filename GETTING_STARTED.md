@@ -25,7 +25,7 @@ This guide covers installation, setup, and basic usage of nw_wrld.
 
 ## Installation
 
-**Requirements:** Node.js v20+ and basic terminal knowledge
+**Requirements:** Node.js v24 (v22.12 at minimum) and basic terminal knowledge
 
 To clone the repository, install dependencies, start the app, and learn what the two windows are, follow the [Installation (For Developers)](README.md#for-developers) section in the README.
 
