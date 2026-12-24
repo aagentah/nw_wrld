@@ -312,6 +312,9 @@ const createProjectorWindow = (projectDir: string | null): BrowserWindow => {
     show: false,
     paintWhenInitiallyHidden: true,
     frame: false,
+    // Electron 41-43 round frameless corners on Linux and add a Wayland shadow and resize
+    // border; without this the projector edge stops being the edge of the output.
+    ...(process.platform === "linux" ? { roundedCorners: false, hasShadow: false } : {}),
   });
 
   hardenWindowNavigation(projectorWindow);
